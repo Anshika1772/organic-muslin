@@ -454,3 +454,17 @@ def test_dev_totp_helper_dev_only_and_strict_mfa(seeded_db, settings):
     assert r2.status_code == 200
     assert r2.json()["admin"]["email"] == "owner@omd.local"
     assert r2.json()["admin"]["mfa_enabled"] is True
+
+
+def test_health_endpoint_exempt_from_ssl_redirect(settings):
+    settings.SECURE_SSL_REDIRECT = True
+    settings.SECURE_REDIRECT_EXEMPT = [r"^api/health/$"]
+    c = Client()
+
+    r_http = c.get("/api/health/")
+    assert r_http.status_code == 200
+    assert r_http.json()["status"] == "ok"
+
+    r_https = c.get("/api/health/", HTTP_X_FORWARDED_PROTO="https")
+    assert r_https.status_code == 200
+    assert r_https.json()["status"] == "ok"
