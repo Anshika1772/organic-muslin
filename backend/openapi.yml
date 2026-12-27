@@ -1,0 +1,1145 @@
+openapi: 3.0.3
+info:
+  title: Organic Muslin D2C Platform API
+  version: 1.0.0
+  description: Versioned REST API for the custom Organic Muslin D2C storefront (/api/v1/)
+    and separate custom admin dashboard (/api/v1/admin/). Aligned with PRD v1.0 Draft.
+paths:
+  /api/health/:
+    get:
+      operationId: health_retrieve
+      tags:
+      - health
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/audit-logs/:
+    get:
+      operationId: v1_admin_audit_logs_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/auth/login/:
+    post:
+      operationId: v1_admin_auth_login_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/auth/logout/:
+    post:
+      operationId: v1_admin_auth_logout_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/auth/mfa/:
+    post:
+      operationId: v1_admin_auth_mfa_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/categories/:
+    get:
+      operationId: v1_admin_categories_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_categories_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/categories/{category_id}/:
+    patch:
+      operationId: v1_admin_categories_partial_update
+      parameters:
+      - in: path
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/certifications/:
+    get:
+      operationId: v1_admin_certifications_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_certifications_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/certifications/{cert_id}/:
+    patch:
+      operationId: v1_admin_certifications_partial_update
+      parameters:
+      - in: path
+        name: cert_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/collections/:
+    get:
+      operationId: v1_admin_collections_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_collections_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/content/:
+    get:
+      operationId: v1_admin_content_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/content/{content_id}/:
+    patch:
+      operationId: v1_admin_content_partial_update
+      parameters:
+      - in: path
+        name: content_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/coupons/:
+    get:
+      operationId: v1_admin_coupons_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_coupons_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/coupons/{coupon_id}/:
+    patch:
+      operationId: v1_admin_coupons_partial_update
+      parameters:
+      - in: path
+        name: coupon_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/customers/:
+    get:
+      operationId: v1_admin_customers_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/customers/{customer_id}/reveal/:
+    post:
+      operationId: v1_admin_customers_reveal_create
+      description: 'PRD 34.8 / UAT-40: Revealing masked customer PII is strictly audited.'
+      parameters:
+      - in: path
+        name: customer_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/dashboard/:
+    get:
+      operationId: v1_admin_dashboard_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/inventory/:
+    get:
+      operationId: v1_admin_inventory_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/inventory/adjust/:
+    post:
+      operationId: v1_admin_inventory_adjust_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/me/:
+    get:
+      operationId: v1_admin_me_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/media/:
+    post:
+      operationId: v1_admin_media_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/notifications/:
+    get:
+      operationId: v1_admin_notifications_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/orders/:
+    get:
+      operationId: v1_admin_orders_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/orders/{order_id}/:
+    get:
+      operationId: v1_admin_orders_retrieve_2
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_admin_orders_partial_update
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/orders/{order_id}/pdf/:
+    get:
+      operationId: v1_admin_orders_pdf_retrieve
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/orders/{order_id}/shipment/:
+    post:
+      operationId: v1_admin_orders_shipment_create
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/orders/{order_id}/status/:
+    patch:
+      operationId: v1_admin_orders_status_partial_update
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/products/:
+    get:
+      operationId: v1_admin_products_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_products_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/products/{product_id}/:
+    get:
+      operationId: v1_admin_products_retrieve_2
+      parameters:
+      - in: path
+        name: product_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_admin_products_partial_update
+      parameters:
+      - in: path
+        name: product_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_admin_products_destroy
+      parameters:
+      - in: path
+        name: product_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/admin/refunds/:
+    get:
+      operationId: v1_admin_refunds_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_refunds_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/reports/{report_type}/:
+    get:
+      operationId: v1_admin_reports_retrieve
+      parameters:
+      - in: path
+        name: report_type
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/returns/:
+    get:
+      operationId: v1_admin_returns_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/returns/{return_id}/:
+    patch:
+      operationId: v1_admin_returns_partial_update
+      parameters:
+      - in: path
+        name: return_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/reviews/:
+    get:
+      operationId: v1_admin_reviews_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/reviews/{review_id}/:
+    patch:
+      operationId: v1_admin_reviews_partial_update
+      parameters:
+      - in: path
+        name: review_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/search/:
+    get:
+      operationId: v1_admin_search_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/settings/:
+    get:
+      operationId: v1_admin_settings_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_admin_settings_partial_update
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/suppliers/:
+    get:
+      operationId: v1_admin_suppliers_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_suppliers_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/admin/users/:
+    get:
+      operationId: v1_admin_users_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_admin_users_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/login/:
+    post:
+      operationId: v1_auth_login_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/logout/:
+    post:
+      operationId: v1_auth_logout_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/password/forgot/:
+    post:
+      operationId: v1_auth_password_forgot_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/password/reset/:
+    post:
+      operationId: v1_auth_password_reset_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/register/:
+    post:
+      operationId: v1_auth_register_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/verify-email/:
+    post:
+      operationId: v1_auth_verify_email_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/cart/:
+    get:
+      operationId: v1_cart_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/cart/coupon/:
+    post:
+      operationId: v1_cart_coupon_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_cart_coupon_destroy
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/cart/items/:
+    post:
+      operationId: v1_cart_items_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_cart_items_partial_update
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/cart/items/{variant_id}/:
+    delete:
+      operationId: v1_cart_items_destroy
+      parameters:
+      - in: path
+        name: variant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '204':
+          description: No response body
+  /api/v1/categories/:
+    get:
+      operationId: v1_categories_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/certifications/:
+    get:
+      operationId: v1_certifications_retrieve
+      description: 'PRD FR-CAT-03 / 30.10: Only verified AND unexpired certificates
+        are exposed publicly.'
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/checkout/orders/:
+    post:
+      operationId: v1_checkout_orders_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/checkout/orders/{order_number}/sandbox-pay/:
+    post:
+      operationId: v1_checkout_orders_sandbox_pay_create
+      description: |-
+        SANDBOX ONLY: Simulates a signed gateway webhook for testing checkout success/failure flows.
+        Always verifies using the real HMAC webhook pipeline so UAT-01/UAT-02/UAT-05 run the exact production path.
+      parameters:
+      - in: path
+        name: order_number
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/checkout/quote/:
+    post:
+      operationId: v1_checkout_quote_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/config/:
+    get:
+      operationId: v1_config_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/contact/:
+    post:
+      operationId: v1_contact_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/content/{content_type}/:
+    get:
+      operationId: v1_content_retrieve
+      parameters:
+      - in: path
+        name: content_type
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/me/:
+    get:
+      operationId: v1_me_retrieve
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_me_partial_update
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/me/addresses/:
+    get:
+      operationId: v1_me_addresses_retrieve
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_me_addresses_create
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/me/addresses/{address_id}/:
+    patch:
+      operationId: v1_me_addresses_partial_update
+      parameters:
+      - in: path
+        name: address_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_me_addresses_destroy
+      parameters:
+      - in: path
+        name: address_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      responses:
+        '204':
+          description: No response body
+  /api/v1/me/orders/:
+    get:
+      operationId: v1_me_orders_retrieve
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/me/orders/{order_id}/:
+    get:
+      operationId: v1_me_orders_retrieve_2
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/me/privacy-requests/:
+    post:
+      operationId: v1_me_privacy_requests_create
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/me/wishlist/:
+    get:
+      operationId: v1_me_wishlist_retrieve
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_me_wishlist_create
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/me/wishlist/{product_id}/:
+    delete:
+      operationId: v1_me_wishlist_destroy
+      parameters:
+      - in: path
+        name: product_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      responses:
+        '204':
+          description: No response body
+  /api/v1/newsletter/:
+    post:
+      operationId: v1_newsletter_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/orders/{number}/packing-slip/:
+    get:
+      operationId: v1_orders_packing_slip_retrieve
+      parameters:
+      - in: path
+        name: number
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/orders/{number}/tracking/:
+    get:
+      operationId: v1_orders_tracking_retrieve
+      description: 'PRD 36.10: Guests must supply matching email to prevent order
+        enumeration.'
+      parameters:
+      - in: path
+        name: number
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/orders/{order_id}/cancel/:
+    post:
+      operationId: v1_orders_cancel_create
+      parameters:
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/products/:
+    get:
+      operationId: v1_products_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/products/{product_id}/reviews/:
+    get:
+      operationId: v1_products_reviews_retrieve
+      parameters:
+      - in: path
+        name: product_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_products_reviews_create
+      parameters:
+      - in: path
+        name: product_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/products/{slug}/:
+    get:
+      operationId: v1_products_retrieve_2
+      parameters:
+      - in: path
+        name: slug
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/returns/:
+    post:
+      operationId: v1_returns_create
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/search/:
+    get:
+      operationId: v1_search_retrieve
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/stock-alerts/:
+    post:
+      operationId: v1_stock_alerts_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/uploads/:
+    post:
+      operationId: v1_uploads_create
+      tags:
+      - v1
+      responses:
+        '200':
+          description: No response body
+  /api/v1/waitlist/:
+    post:
+      operationId: v1_waitlist_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/webhooks/payments/:
+    post:
+      operationId: v1_webhooks_payments_create
+      description: 'PRD 36.9 & 37: Constant-time HMAC verification + timestamp replay
+        window + idempotency.'
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/webhooks/shipping/:
+    post:
+      operationId: v1_webhooks_shipping_create
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+components: {}

@@ -1,0 +1,21 @@
+{
+  "name": "internship-project",
+  "version": "1.0.0",
+  "description": "A complete, modular, production-ready global D2C e-commerce platform for an **Organic Muslin Baby Products** brand, built strictly against `PRD_Organic_Muslin_D2C_Full.pdf` (v1.0 Draft, 83 pages).",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test:e2e": "playwright test",
+    "test:e2e:report": "playwright show-report"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "otpauth": "^9.6.0"
+  }
+}
