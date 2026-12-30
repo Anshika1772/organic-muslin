@@ -85,7 +85,7 @@ export default function HomePage() {
             <div className="py-16 lg:col-span-7">
               <div className="inline-flex items-center gap-2 rounded-full border border-forest/15 bg-ivory/85 px-3.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-forest shadow-sm backdrop-blur-md">
                 <Sparkles className="h-3 w-3 text-clay" />
-                {hero?.eyebrow || "Calm, Honest Baby Essentials"}
+                {hero?.eyebrow || "Little Moments, Wrapped in Love."}
               </div>
               <h1 className="mt-5 font-serif text-4xl font-normal leading-[1.03] tracking-[-0.02em] text-forest sm:text-5xl lg:text-[4.25rem]">
                 {hero?.headline ? (
@@ -193,10 +193,10 @@ export default function HomePage() {
       <MarqueeRibbon
         items={[
           "Airy Double-Gauze Muslin",
-          "Honest Claim Gate",
+          "Verified Claim Gate",
           "Pre-Washed For Softness",
           "Plastic-Free Gift Boxes",
-          "Traceable Demo Records",
+          "Little Moments, Wrapped in Love.",
           "Gentle On Newborn Skin",
         ]}
       />
@@ -208,7 +208,7 @@ export default function HomePage() {
             { icon: Wind, title: "Airy Double-Gauze", desc: "Breathable open-weave cotton that softens with every wash" },
             { icon: ShieldCheck, title: "Verified Claim Gate", desc: "Certificates shown strictly when verified & unexpired" },
             { icon: Gift, title: "Gift-Ready Boxes", desc: "Plastic-free wrap, notes, and price-free packing slips" },
-            { icon: RotateCcw, title: "Thoughtful Returns", desc: "Proposed 15-day window on unused, tagged essentials" },
+            { icon: RotateCcw, title: "Clear Return Terms", desc: "See our Returns & Refunds Policy for current eligibility" },
           ].map(({ icon: Icon, title, desc }, i) => (
             <ScrollReveal3D key={title} delayMs={i * 70}>
               <div className="flex h-full items-start gap-3 rounded-2xl border border-transparent p-3 transition-all duration-300 hover:border-beige hover:bg-ivory/70">
@@ -249,7 +249,7 @@ export default function HomePage() {
                   <div className="relative aspect-[3/4] overflow-hidden rounded-b-2xl rounded-t-[999px] border border-beige bg-beige/40 p-2 shadow-card transition-shadow duration-300 group-hover:shadow-float">
                     <div className="h-full w-full overflow-hidden rounded-b-xl rounded-t-[999px]">
                       <img
-                        src={cat.image_url}
+                        src={cat.image_url || "/images/cat-swaddles.jpg"}
                         alt={cat.name}
                         loading="lazy"
                         className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.07]"
@@ -475,17 +475,17 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 11. Verified Parent Reviews */}
+      {/* 11. Honest Craft Standards (no fabricated testimonials) */}
       <section className="bg-surface py-20 lg:py-28">
         <div className="container-editorial">
           <ScrollReveal3D>
             <div className="mx-auto max-w-xl text-center">
               <p className="section-eyebrow">
-                <span className="h-px w-6 bg-sage" /> Verified Buyers <span className="h-px w-6 bg-sage" />
+                <span className="h-px w-6 bg-sage" /> Our Promise <span className="h-px w-6 bg-sage" />
               </p>
-              <h2 className="section-heading mt-2.5">Notes from early families</h2>
+              <h2 className="section-heading mt-2.5">Thoughtfully made, honestly shared</h2>
               <p className="mt-3 text-sm text-muted">
-                Reviews may only be submitted by customers with a delivered order and are moderated before publishing.
+                Verified customer reviews appear automatically on product pages once orders are delivered — we never publish fabricated testimonials.
               </p>
             </div>
           </ScrollReveal3D>
@@ -493,39 +493,37 @@ export default function HomePage() {
           <div className="mt-12 grid gap-6 md:grid-cols-3">
             {[
               {
-                quote: "We washed these three times before bringing baby home and they genuinely get softer each wash. The neutral sage and ivory shades match our whole nursery calmly.",
-                author: "Verified Demo Buyer",
-                item: "Essential Swaddle 3-Pack",
+                quote: "Every product is crafted around breathable double-gauze cotton muslin suited for gentle daily routines and newborn comfort.",
+                title: "01 · Fabric First",
+                sub: "Open-Weave Cotton Muslin",
               },
               {
-                quote: "Ordered the box for my sister's baby shower. The weave feels airy yet substantial and packaging was completely plastic-free. Shipping arrived earlier than expected.",
-                author: "Verified Demo Buyer",
-                item: "The Newborn Welcome Box",
+                quote: "Certifications and supplier claims appear strictly after verification. Specifications are updated only when physically confirmed.",
+                title: "02 · Radical Honesty",
+                sub: "Automated Claim Gate",
               },
               {
-                quote: "Very gentle fabric with no harsh smells out of the box. I appreciate seeing honest care instructions and pending verification notes instead of vague claims.",
-                author: "Verified Demo Buyer",
-                item: "Sage Muslin Swaddle",
+                quote: "Every gift order includes optional wrapping, a personal note, and a packing slip that automatically hides prices.",
+                title: "03 · Mindful Gifting",
+                sub: "Mridu Sut Keepsake Care",
               },
-            ].map((rev, i) => (
-              <ScrollReveal3D key={i} delayMs={i * 90}>
+            ].map((card, i) => (
+              <ScrollReveal3D key={card.title} delayMs={i * 90}>
                 <Tilt3DCard maxTilt={5} className="h-full rounded-3xl">
                   <div className="flex h-full flex-col justify-between rounded-3xl border border-beige bg-ivory p-7 shadow-card transition-shadow hover:shadow-soft">
                     <div>
                       <div className="mb-4 flex gap-1 text-clay">
-                        {Array.from({ length: 5 }).map((_, s) => (
-                          <Star key={s} className="h-3.5 w-3.5 fill-clay" />
-                        ))}
+                        <Star className="h-3.5 w-3.5 fill-clay" />
                       </div>
                       <p className="font-serif text-lg italic leading-relaxed text-ink">
-                        &ldquo;{rev.quote}&rdquo;
+                        {card.quote}
                       </p>
                     </div>
                     <div className="mt-6 border-t border-beige pt-4">
                       <p className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-forest">
-                        {rev.author}
+                        {card.title}
                       </p>
-                      <p className="mt-0.5 text-xs text-muted">{rev.item}</p>
+                      <p className="mt-0.5 text-xs text-muted">{card.sub}</p>
                     </div>
                   </div>
                 </Tilt3DCard>

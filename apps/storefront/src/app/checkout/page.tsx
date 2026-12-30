@@ -53,13 +53,109 @@ export default function CheckoutPage() {
   const [submitting, setSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Sandbox payment modal state
-  const [pendingOrder, setPendingOrder] = useState<{ order_number: string; total_minor: number; currency: string } | null>(null);
+  // Payment modal / Razorpay state
+  const [pendingOrder, setPendingOrder] = useState<{
+    order_number: string;
+    total_minor: number;
+    currency: string;
+    payment?: { provider: string; provider_ref: string; key_id?: string; mode?: string };
+  } | null>(null);
   const [payProcessing, setPayProcessing] = useState(false);
   const [payError, setPayError] = useState("");
   const [idemKey] = useState(() =>
     typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `idem-${Date.now()}`
   );
+
+  const loadRazorpayScript = () =>
+    new Promise<boolean>((resolve) => {
+      if (typeof window === "undefined") return resolve(false);
+      if ((window as unknown as { Razorpay?: unknown }).Razorpay) return resolve(true);
+      const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+      if (existing) {
+        existing.addEventListener("load", () => resolve(true));
+        existing.addEventListener("error", () => resolve(false));
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => resolve(false);
+      document.body.appendChild(script);
+    });
+
+  const openRazorpayCheckout = async (orderResp: {
+    order_number: string;
+    total_minor: number;
+    currency: string;
+    payment?: { provider: string; provider_ref: string; key_id?: string; mode?: string };
+  }) => {
+    const payInfo = orderResp.payment;
+    if (!payInfo?.key_id || !payInfo.provider_ref) {
+      setPayError("Razorpay checkout details are missing. Please contact support.");
+      return;
+    }
+    setPayProcessing(true);
+    setPayError("");
+    const loaded = await loadRazorpayScript();
+    if (!loaded) {
+      setPayProcessing(false);
+      setPayError("Could not load Razorpay Checkout. Check your connection and try again.");
+      return;
+    }
+    const RazorpayCtor = (window as unknown as {
+      Razorpay: new (opts: Record<string, unknown>) => {
+        open: () => void;
+        on: (event: string, cb: (resp: { error?: { description?: string } }) => void) => void;
+      };
+    }).Razorpay;
+
+    const rzp = new RazorpayCtor({
+      key: payInfo.key_id,
+      amount: orderResp.total_minor,
+      currency: orderResp.currency,
+      name: config?.brand_name || "Mridu Sut",
+      description: `Order ${orderResp.order_number}`,
+      order_id: payInfo.provider_ref,
+      prefill: { name: recipientName, email, contact: phone },
+      theme: { color: "#1F3B32" },
+      handler: async (resp: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
+        try {
+          await apiFetch(`/checkout/orders/${orderResp.order_number}/verify-payment/`, {
+            method: "POST",
+            body: JSON.stringify({
+              razorpay_order_id: resp.razorpay_order_id,
+              razorpay_payment_id: resp.razorpay_payment_id,
+              razorpay_signature: resp.razorpay_signature,
+            }),
+          });
+          await refreshCart();
+          router.push(`/order/confirmation/${orderResp.order_number}?email=${encodeURIComponent(email)}`);
+        } catch (err) {
+          setPayError(
+            err instanceof ApiError
+              ? err.message
+              : "Payment verification failed. Your order is held briefly while we confirm status."
+          );
+          setPayProcessing(false);
+        }
+      },
+      modal: {
+        ondismiss: () => {
+          setPayProcessing(false);
+          setPayError("Payment cancelled. Your stock reservation is saved for 15 minutes so you can retry.");
+        },
+      },
+    });
+    rzp.on("payment.failed", (resp) => {
+      setPayProcessing(false);
+      setPayError(
+        resp?.error?.description ||
+          "Your payment did not go through. Your order reservation is saved so you can try again."
+      );
+    });
+    rzp.open();
+  };
 
   useEffect(() => {
     if (customer) {
@@ -110,6 +206,7 @@ export default function CheckoutPage() {
         order_number: string;
         total_minor: number;
         currency: string;
+        payment?: { provider: string; provider_ref: string; key_id?: string; mode?: string };
       }>("/checkout/orders/", {
         method: "POST",
         headers: { "Idempotency-Key": idemKey },
@@ -134,6 +231,9 @@ export default function CheckoutPage() {
         }),
       });
       setPendingOrder(orderResp);
+      if (orderResp.payment?.provider === "razorpay") {
+        await openRazorpayCheckout(orderResp);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setFieldErrors(err.fields || {});
@@ -205,7 +305,8 @@ export default function CheckoutPage() {
         <div>
           <h1 className="font-serif text-4xl font-normal text-forest">Checkout</h1>
           <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
-            <Lock className="h-3.5 w-3.5 text-sage" /> Server-validated pricing · Guest checkout supported · Sandbox payment mode
+            <Lock className="h-3.5 w-3.5 text-sage" /> Server-validated pricing · Guest checkout supported ·{" "}
+            {config?.payment_mode === "razorpay" ? "Secured by Razorpay" : "Sandbox payment mode"}
           </p>
         </div>
         {!customer && (
@@ -366,8 +467,19 @@ export default function CheckoutPage() {
             disabled={submitting || unsupportedCountry || !quote}
             className="btn-primary w-full py-4 text-sm"
           >
-            {submitting ? "Reserving Stock & Preparing Payment..." : "Continue to Payment (Sandbox)"}
+            {submitting
+              ? "Reserving Stock & Preparing Payment..."
+              : config?.payment_mode === "razorpay"
+              ? "Proceed to Payment"
+              : "Continue to Payment (Sandbox)"}
           </button>
+          <p className="text-center text-[11px] leading-relaxed text-muted">
+            By placing an order, you acknowledge our{" "}
+            <Link href="/terms" className="text-forest underline underline-offset-2">Terms & Conditions</Link>,{" "}
+            <Link href="/privacy-policy" className="text-forest underline underline-offset-2">Privacy Policy</Link>,{" "}
+            <Link href="/shipping-policy" className="text-forest underline underline-offset-2">Shipping Policy</Link>, and{" "}
+            <Link href="/returns-policy" className="text-forest underline underline-offset-2">Cancellation & Refund Policy</Link>.
+          </p>
           {quoteError && !unsupportedCountry && <p className="text-xs text-amber-800">{quoteError}</p>}
         </form>
 
@@ -434,17 +546,24 @@ export default function CheckoutPage() {
         </aside>
       </div>
 
-      {/* Hosted / Sandbox Payment Modal */}
+      {/* Hosted Payment Modal (Razorpay or Local Sandbox) */}
       {pendingOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-4" role="dialog" aria-modal="true">
           <div className="w-full max-w-md rounded-sm bg-ivory p-7 shadow-2xl">
             <div className="flex items-center gap-2 text-sage">
               <ShieldCheck className="h-5 w-5" />
-              <span className="text-[11px] font-medium uppercase tracking-widest">Sandbox Payment Gateway</span>
+              <span className="text-[11px] font-medium uppercase tracking-widest">
+                {pendingOrder.payment?.provider === "razorpay"
+                  ? `Razorpay Checkout (${pendingOrder.payment.mode === "live" ? "Live" : "Test Mode"})`
+                  : "Sandbox Payment Gateway"}
+              </span>
             </div>
             <h2 className="mt-3 font-serif text-3xl text-forest">Complete payment</h2>
             <p className="mt-2 text-xs text-muted">
-              Order <span className="font-mono text-ink">{pendingOrder.order_number}</span> created and stock reserved for 15 minutes. No live payment provider is configured yet — simulate the hosted gateway webhook below.
+              Order <span className="font-mono text-ink">{pendingOrder.order_number}</span> created and stock reserved for 15 minutes.{" "}
+              {pendingOrder.payment?.provider === "razorpay"
+                ? "Payment is confirmed strictly after server-side signature verification."
+                : "No live payment provider is configured yet — simulate the hosted gateway webhook below."}
             </p>
             <div className="my-5 rounded-sm border border-beige bg-surface p-4 text-center">
               <p className="text-xs uppercase tracking-wider text-muted">Amount Due</p>
@@ -457,23 +576,36 @@ export default function CheckoutPage() {
                 {payError}
               </div>
             )}
-            <div className="space-y-2.5">
-              <button
-                onClick={() => handleSandboxPayment("succeeded")}
-                disabled={payProcessing}
-                className="btn-primary w-full py-3"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                {payProcessing ? "Confirming webhook..." : "Simulate Successful Payment"}
-              </button>
-              <button
-                onClick={() => handleSandboxPayment("failed")}
-                disabled={payProcessing}
-                className="btn-secondary w-full py-3"
-              >
-                Simulate Failed Payment (Test Retry)
-              </button>
-            </div>
+            {pendingOrder.payment?.provider === "razorpay" ? (
+              <div className="space-y-2.5">
+                <button
+                  onClick={() => openRazorpayCheckout(pendingOrder)}
+                  disabled={payProcessing}
+                  className="btn-primary w-full py-3"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {payProcessing ? "Verifying with Razorpay..." : "Pay Now with Razorpay"}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <button
+                  onClick={() => handleSandboxPayment("succeeded")}
+                  disabled={payProcessing}
+                  className="btn-primary w-full py-3"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {payProcessing ? "Confirming webhook..." : "Simulate Successful Payment"}
+                </button>
+                <button
+                  onClick={() => handleSandboxPayment("failed")}
+                  disabled={payProcessing}
+                  className="btn-secondary w-full py-3"
+                >
+                  Simulate Failed Payment (Test Retry)
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

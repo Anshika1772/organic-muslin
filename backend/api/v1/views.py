@@ -51,6 +51,10 @@ from apps.commerce.services import (
     transition_order_status,
     validate_coupon,
 )
+from apps.core.adapters.payments import (
+    verify_razorpay_checkout_signature,
+    verify_razorpay_webhook_signature,
+)
 from apps.core.adapters.storage import get_object_storage
 from apps.core.crypto import compute_webhook_signature, verify_webhook_signature
 from apps.core.exceptions import PRDAPIException
@@ -925,9 +929,86 @@ def sandbox_confirm_payment(request, order_number):
 
 
 @api_view(["POST"])
+def verify_razorpay_payment(request, order_number):
+    """
+    Server-side cryptographic verification of Razorpay Checkout return signature.
+    NEVER marks an order paid on frontend callback alone — verifies HMAC-SHA256 using
+    RAZORPAY_KEY_SECRET and confirms razorpay_order_id matches Payment.provider_ref.
+    """
+    if settings.PAYMENT_PROVIDER != "razorpay":
+        raise PRDAPIException("VALIDATION_ERROR", "Razorpay verification is not active.", 400)
+    order = Order.objects.prefetch_related("payments").filter(number=order_number).first()
+    if not order:
+        raise PRDAPIException("NOT_FOUND", "Order not found.", 404)
+    payment = order.payments.filter(provider="razorpay").first()
+    if not payment:
+        raise PRDAPIException("NOT_FOUND", "No Razorpay payment found for this order.", 404)
+
+    rzp_order_id = str(request.data.get("razorpay_order_id") or "").strip()
+    rzp_payment_id = str(request.data.get("razorpay_payment_id") or "").strip()
+    rzp_signature = str(request.data.get("razorpay_signature") or "").strip()
+    if not rzp_order_id or not rzp_payment_id or not rzp_signature:
+        raise PRDAPIException("VALIDATION_ERROR", "Missing Razorpay payment verification fields.", 400)
+    if rzp_order_id != payment.provider_ref:
+        raise PRDAPIException("VALIDATION_ERROR", "Razorpay order ID does not match this order.", 400)
+    if not verify_razorpay_checkout_signature(rzp_order_id, rzp_payment_id, rzp_signature, settings.RAZORPAY_KEY_SECRET):
+        raise PRDAPIException("UNAUTHENTICATED", "Invalid payment signature.", 401)
+
+    res = process_payment_webhook(
+        provider="razorpay",
+        event_id=f"verify_{rzp_payment_id}",
+        event_type="payment.captured",
+        payload={
+            "provider_ref": rzp_order_id,
+            "gateway_payment_id": rzp_payment_id,
+            "order_number": order.number,
+            "method": "razorpay",
+        },
+    )
+    order.refresh_from_db()
+    cart_key = request.COOKIES.get(settings.CART_COOKIE_NAME) or request.META.get("HTTP_X_CART_KEY")
+    if cart_key:
+        Cart.objects.filter(session_key=cart_key, status="active").update(status="converted")
+    return Response({"verification": res, "order": _serialize_order_detail(order)})
+
+
+@api_view(["POST"])
 def webhook_payments(request):
-    """PRD 36.9 & 37: Constant-time HMAC verification + timestamp replay window + idempotency."""
+    """
+    Idempotent payment webhook endpoint supporting:
+    - Razorpay (X-Razorpay-Signature HMAC-SHA256 over raw body + X-Razorpay-Event-Id)
+    - Generic/Sandbox (X-Webhook-Signature + X-Webhook-Timestamp with 5-min replay check)
+    """
+    import hashlib
+
     raw_body = request.body or b""
+    rzp_sig = request.META.get("HTTP_X_RAZORPAY_SIGNATURE", "")
+    if rzp_sig:
+        secret = getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "")
+        if not verify_razorpay_webhook_signature(raw_body, rzp_sig, secret):
+            raise PRDAPIException("UNAUTHENTICATED", "Invalid Razorpay webhook signature.", 401)
+        try:
+            body = json.loads(raw_body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise PRDAPIException("VALIDATION_ERROR", "Invalid JSON payload.", 400)
+        event_type = str(body.get("event") or "")
+        event_id = str(
+            request.META.get("HTTP_X_RAZORPAY_EVENT_ID")
+            or f"rzp_{hashlib.sha256(raw_body).hexdigest()[:32]}"
+        )
+        pay_entity = (body.get("payload") or {}).get("payment", {}).get("entity", {}) or {}
+        ref_entity = (body.get("payload") or {}).get("refund", {}).get("entity", {}) or {}
+        norm_payload = {
+            "provider_ref": str(pay_entity.get("order_id") or ""),
+            "gateway_payment_id": str(pay_entity.get("id") or ref_entity.get("payment_id") or ""),
+            "order_number": str((pay_entity.get("notes") or {}).get("order_number") or ""),
+            "method": str(pay_entity.get("method") or "razorpay"),
+            "failure_code": str(pay_entity.get("error_code") or "payment_failed"),
+            "refund_id": str(ref_entity.get("id") or ""),
+        }
+        result = process_payment_webhook("razorpay", event_id, event_type, norm_payload)
+        return Response(result, status=200)
+
     sig = request.META.get("HTTP_X_WEBHOOK_SIGNATURE", "")
     ts = request.META.get("HTTP_X_WEBHOOK_TIMESTAMP", "")
     if not verify_webhook_signature(raw_body, sig, ts, settings.PAYMENT_WEBHOOK_SECRET):

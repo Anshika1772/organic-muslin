@@ -715,7 +715,7 @@ def create_order_from_checkout(
             order=order,
             provider=intent.provider,
             provider_ref=intent.provider_ref,
-            method="sandbox_card",
+            method="sandbox_card" if intent.provider == "sandbox" else "razorpay",
             amount_minor=order.total_minor,
             currency=order.currency,
             status="created",
@@ -736,6 +736,12 @@ def create_order_from_checkout(
 
 
 def _format_order_created_response(order: Order, payment: Payment | None) -> dict:
+    provider = payment.provider if payment else "sandbox"
+    key_id = ""
+    mode = "sandbox"
+    if provider == "razorpay":
+        key_id = getattr(settings, "RAZORPAY_KEY_ID", "")
+        mode = "test" if key_id.startswith("rzp_test_") else "live"
     return {
         "order_id": str(order.id),
         "order_number": order.number,
@@ -749,10 +755,12 @@ def _format_order_created_response(order: Order, payment: Payment | None) -> dic
         "total_minor": order.total_minor,
         "reservation_expires_at": order.reservation_expires_at.isoformat() if order.reservation_expires_at else None,
         "payment": {
-            "provider": payment.provider if payment else "sandbox",
+            "provider": provider,
             "provider_ref": payment.provider_ref if payment else "",
+            "gateway_payment_id": payment.gateway_payment_id if payment else "",
+            "key_id": key_id,
             "client_secret": payment.client_secret if payment else "",
-            "mode": "sandbox" if (payment and payment.provider == "sandbox") else "live",
+            "mode": mode,
             "status": payment.status if payment else "created",
         },
     }
@@ -776,11 +784,14 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
         if not created:
             return {"status": "duplicate_ignored"}
 
-        provider_ref = payload.get("provider_ref") or payload.get("payment_id") or ""
+        provider_ref = payload.get("provider_ref") or payload.get("order_id") or payload.get("payment_id") or ""
+        gateway_payment_id = payload.get("gateway_payment_id") or payload.get("payment_id") or ""
         order_number = payload.get("order_number") or ""
         payment = None
         if provider_ref:
             payment = Payment.objects.select_related("order").filter(provider=provider, provider_ref=provider_ref).first()
+        if not payment and gateway_payment_id:
+            payment = Payment.objects.select_related("order").filter(provider=provider, gateway_payment_id=gateway_payment_id).first()
         if not payment and order_number:
             order = Order.objects.filter(number=order_number).first()
             if order:
@@ -798,13 +809,17 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
 
         order = Order.objects.select_for_update().get(pk=payment.order_id)
 
-        if event_type in ("payment.captured", "payment_intent.succeeded", "captured"):
+        if event_type in ("payment.captured", "payment_intent.succeeded", "order.paid", "captured"):
+            if gateway_payment_id and not payment.gateway_payment_id:
+                payment.gateway_payment_id = gateway_payment_id
             if payment.status == "captured":
+                if gateway_payment_id:
+                    payment.save(update_fields=["gateway_payment_id", "updated_at"])
                 return {"status": "already_captured"}
             payment.status = "captured"
             payment.captured_at = now
             payment.method = payload.get("method", payment.method)
-            payment.save(update_fields=["status", "captured_at", "method", "updated_at"])
+            payment.save(update_fields=["status", "captured_at", "method", "gateway_payment_id", "updated_at"])
 
             prev_status = order.status
             if not order.stock_committed:
@@ -865,9 +880,11 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
             return {"status": "captured", "order_number": order.number}
 
         elif event_type in ("payment.failed", "payment_intent.payment_failed", "failed"):
+            if gateway_payment_id and not payment.gateway_payment_id:
+                payment.gateway_payment_id = gateway_payment_id
             payment.status = "failed"
-            payment.failure_code = payload.get("failure_code", "card_declined")
-            payment.save(update_fields=["status", "failure_code", "updated_at"])
+            payment.failure_code = (payload.get("failure_code") or "card_declined")[:40]
+            payment.save(update_fields=["status", "failure_code", "gateway_payment_id", "updated_at"])
             prev_status = order.status
             if prev_status == "pending_payment":
                 order.status = "payment_failed"
@@ -891,6 +908,15 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
                     ref_id=order.id,
                 )
             return {"status": "failed", "order_number": order.number}
+
+        elif event_type == "refund.processed":
+            refund_ref = payload.get("refund_id") or ""
+            if refund_ref:
+                Refund.objects.filter(payment=payment, provider_ref=refund_ref).exclude(status="completed").update(
+                    status="completed",
+                    updated_at=now,
+                )
+            return {"status": "refund_processed", "order_number": order.number}
 
         return {"status": "ignored"}
 
@@ -1160,7 +1186,8 @@ def execute_refund(
                 details={"refundable_balance_minor": refundable},
             )
         adapter = get_payment_provider()
-        res = adapter.create_refund(locked_payment.provider_ref, amount_minor, locked_payment.currency, reason)
+        refund_target = locked_payment.gateway_payment_id or locked_payment.provider_ref
+        res = adapter.create_refund(refund_target, amount_minor, locked_payment.currency, reason)
 
         refund = Refund.objects.create(
             payment=locked_payment,

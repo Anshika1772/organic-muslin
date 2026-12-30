@@ -1,5 +1,5 @@
 """
-Django settings for Organic Muslin D2C Platform.
+Django settings for Mridu Sut D2C Platform.
 Follows PRD v1.0 Draft — PostgreSQL primary, Redis/Celery async, OWASP-aligned security.
 """
 import os
@@ -12,8 +12,8 @@ load_dotenv(BASE_DIR.parent / ".env")
 load_dotenv(BASE_DIR / ".env")
 
 # ---------- Brand & Business Config (PROPOSED / Configurable) ----------
-BRAND_NAME = os.getenv("BRAND_NAME", "Organic Muslin")
-BRAND_TAGLINE = os.getenv("BRAND_TAGLINE", "Thoughtful organic muslin essentials for little ones")
+BRAND_NAME = os.getenv("BRAND_NAME", "Mridu Sut")
+BRAND_TAGLINE = os.getenv("BRAND_TAGLINE", "Little Moments, Wrapped in Love.")
 BASE_CURRENCY = os.getenv("BASE_CURRENCY", "INR")
 BUSINESS_TIMEZONE = os.getenv("BUSINESS_TIMEZONE", "Asia/Kolkata")
 DEMO_MODE = os.getenv("DJANGO_ENV", "development") != "production"
@@ -232,10 +232,10 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Organic Muslin D2C Platform API",
+    "TITLE": "Mridu Sut D2C Platform API",
     "DESCRIPTION": (
-        "Versioned REST API for the custom Organic Muslin D2C storefront (/api/v1/) "
-        "and separate custom admin dashboard (/api/v1/admin/). Aligned with PRD v1.0 Draft."
+        "Versioned REST API for the custom Mridu Sut D2C storefront (/api/v1/) "
+        "and separate custom admin dashboard (/api/v1/admin/). Little Moments, Wrapped in Love."
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -262,8 +262,11 @@ MEDIA_CDN_BASE_URL = os.getenv("MEDIA_CDN_BASE_URL", "http://localhost:8000/medi
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local")  # local | s3
 
 # ---------- Provider Adapter Configuration (All TBD — Sandbox defaults) ----------
-PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "sandbox")
+PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "sandbox").lower()
 PAYMENT_WEBHOOK_SECRET = os.getenv("PAYMENT_WEBHOOK_SECRET", "sandbox-webhook-secret-change-in-production")
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
 SHIPPING_PROVIDER = os.getenv("SHIPPING_PROVIDER", "sandbox")
 SHIPPING_WEBHOOK_SECRET = os.getenv("SHIPPING_WEBHOOK_SECRET", "sandbox-shipping-secret-change-in-production")
 EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "console")
@@ -311,6 +314,11 @@ if IS_PRODUCTION:
             "PAYMENT_PROVIDER cannot be 'sandbox' when DJANGO_ENV=production "
             "(set ALLOW_SANDBOX_PAYMENTS=true only for initial non-transactional preview deploys)."
         )
+    if PAYMENT_PROVIDER == "razorpay":
+        if not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET:
+            raise ImproperlyConfigured("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required when PAYMENT_PROVIDER=razorpay.")
+        if not RAZORPAY_WEBHOOK_SECRET:
+            raise ImproperlyConfigured("RAZORPAY_WEBHOOK_SECRET is required when PAYMENT_PROVIDER=razorpay.")
 
     # TLS proxy & HSTS hardening for Render
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

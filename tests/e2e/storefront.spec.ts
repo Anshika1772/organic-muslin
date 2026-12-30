@@ -25,7 +25,7 @@ function attachObservers(page: Page) {
   return { consoleErrors, pageErrors, failedRequests };
 }
 
-test.describe("Organic Muslin D2C — Storefront Browser E2E", () => {
+test.describe("Mridu Sut — Storefront Browser E2E", () => {
   test("Homepage images, navigation, zero runtime errors", async ({ page }) => {
     const obs = attachObservers(page);
     await page.goto(`${SF_URL}/`, { waitUntil: "networkidle" });

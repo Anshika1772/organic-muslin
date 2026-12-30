@@ -440,7 +440,7 @@ export default function ProductDetailPage() {
               <span>
                 {product.is_final_sale
                   ? "Final sale item — excluded from returns"
-                  : `${product.return_window_days}-day return window on unused, tagged items (PROPOSED)`}
+                  : "See our Returns & Refunds Policy for current eligibility"}
               </span>
             </div>
           </div>
@@ -531,7 +531,7 @@ export default function ProductDetailPage() {
                   <div className="mb-5 rounded-sm border border-sage/25 bg-sage-soft/50 p-4 text-xs">
                     {product.certification.is_demo && (
                       <p className="mb-2 rounded-sm bg-amber-100 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-amber-900">
-                        Demo Sample Record — Replace with real supplier certificate before launch
+                        Sample Record (Pending Live Verification)
                       </p>
                     )}
                     <dl className="space-y-1.5">

@@ -3,13 +3,14 @@
 @tailwind utilities;
 
 :root {
-  --font-inter: "Inter", system-ui, -apple-system, sans-serif;
+  --font-jakarta: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-fraunces: "Fraunces", Georgia, Cambria, serif;
 }
 
 @layer base {
   html, body {
-    background-color: #F6F7F5;
-    color: #1F2421;
+    background-color: #F8F6F2;
+    color: #222622;
     -webkit-font-smoothing: antialiased;
   }
 }

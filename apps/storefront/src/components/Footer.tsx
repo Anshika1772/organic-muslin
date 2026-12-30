@@ -11,7 +11,8 @@ export function Footer() {
   const [email, setEmail] = useState("");
   const [consent, setConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const brandName = config?.brand_name || "Organic Muslin";
+  const brandName = config?.brand_name || "Mridu Sut";
+  const tagline = config?.tagline || "Little Moments, Wrapped in Love.";
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,6 +47,9 @@ export function Footer() {
           {/* Brand + Newsletter */}
           <div className="lg:col-span-5">
             <p className="font-serif text-4xl font-normal italic tracking-tight">{brandName}</p>
+            <p className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.2em] text-clay">
+              {tagline}
+            </p>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-ivory/75">
               Calm, honest organic muslin baby essentials designed around softness, breathability,
               and verifiable material transparency.
@@ -126,9 +130,9 @@ export function Footer() {
 
         <div className="mt-14 flex flex-col items-start justify-between gap-4 border-t border-ivory/15 pt-6 text-xs text-ivory/60 sm:flex-row sm:items-center">
           <p>
-            © {new Date().getFullYear()} {brandName} (Working Name — Brand & policies pending final approval).
+            © {new Date().getFullYear()} {brandName} — {tagline}
           </p>
-          <p>Sandbox/test checkout mode · No real card data processed or stored.</p>
+          <p>Secure hosted checkout · Card details are never stored on our servers.</p>
         </div>
       </div>
     </footer>

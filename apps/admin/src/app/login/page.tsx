@@ -106,8 +106,8 @@ export default function AdminLoginPage() {
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-lg font-semibold text-ink">OMD Admin Console</h1>
-            <p className="text-xs text-muted">Separate session · Mandatory MFA (PRD FR-ADM-01)</p>
+            <h1 className="font-serif text-xl font-medium text-ink">Mridu Sut Admin</h1>
+            <p className="text-xs text-muted">Little Moments, Wrapped in Love. · Mandatory MFA</p>
           </div>
         </div>
 

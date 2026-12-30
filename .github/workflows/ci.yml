@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  storefront:
+    name: Storefront (Typecheck & Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/storefront
+    env:
+      BACKEND_INTERNAL_URL: http://127.0.0.1:8000
+      NEXT_PUBLIC_BRAND_NAME: Mridu Sut
+      NEXT_PUBLIC_DEMO_MODE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/storefront/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
+  admin:
+    name: Admin (Typecheck & Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin
+    env:
+      BACKEND_INTERNAL_URL: http://127.0.0.1:8000
+      NEXT_PUBLIC_BRAND_NAME: Mridu Sut
+      NEXT_PUBLIC_DEMO_MODE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/admin/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
+  backend-checks:
+    name: Backend (System Checks & Pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DJANGO_ENV: development
+      DJANGO_DEBUG: "false"
+      USE_SQLITE: "true"
+      CELERY_TASK_ALWAYS_EAGER: "true"
+      PAYMENT_PROVIDER: sandbox
+      EMAIL_PROVIDER: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Django system checks
+        run: python manage.py check
+      - name: Check for missing migrations
+        run: python manage.py makemigrations --check --dry-run
+      - name: Run Pytest suite
+        run: pytest
+
+  backend-postgres-redis:
+    name: Backend (PostgreSQL 16 + Redis 7 Integration)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mridu_sut_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d mridu_sut_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DJANGO_ENV: development
+      DJANGO_DEBUG: "false"
+      USE_SQLITE: "false"
+      DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/mridu_sut_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
+      CELERY_BROKER_URL: redis://127.0.0.1:6379/0
+      CELERY_RESULT_BACKEND: redis://127.0.0.1:6379/1
+      CELERY_TASK_ALWAYS_EAGER: "true"
+      PAYMENT_PROVIDER: sandbox
+      EMAIL_PROVIDER: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Apply PostgreSQL migrations
+        run: python manage.py migrate --noinput
+      - name: Django system checks (PostgreSQL + Redis)
+        run: python manage.py check
+      - name: Verify Redis connectivity and Celery app import
+        run: python -c "import redis; r = redis.from_url('redis://127.0.0.1:6379/0'); assert r.ping(); from config.celery import app; assert 'apps.inventory.tasks.release_expired_reservations' in app.tasks or len(app.conf.beat_schedule) == 3"
+      - name: Run Pytest suite against PostgreSQL 16
+        run: pytest

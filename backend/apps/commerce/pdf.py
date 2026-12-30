@@ -18,17 +18,20 @@ def generate_order_pdf(order, packing_slip: bool = False) -> bytes:
     hide_prices = packing_slip and order.is_gift
 
     # Header
-    c.setFillColor(colors.HexColor("#29483E"))
+    c.setFillColor(colors.HexColor("#1F3B32"))
     c.setFont("Helvetica-Bold", 18)
-    c.drawString(20 * mm, height - 22 * mm, settings.BRAND_NAME)
+    c.drawString(20 * mm, height - 20 * mm, settings.BRAND_NAME)
+    c.setFillColor(colors.HexColor("#4D6F61"))
+    c.setFont("Helvetica-Oblique", 8.5)
+    c.drawString(20 * mm, height - 25 * mm, getattr(settings, "BRAND_TAGLINE", "Little Moments, Wrapped in Love."))
 
-    c.setFillColor(colors.HexColor("#292D29"))
+    c.setFillColor(colors.HexColor("#222622"))
     c.setFont("Helvetica", 10)
     doc_title = "GIFT PACKING SLIP" if hide_prices else ("PACKING SLIP" if packing_slip else "TAX INVOICE (DEMO)")
     c.drawRightString(width - 20 * mm, height - 22 * mm, doc_title)
 
-    c.setStrokeColor(colors.HexColor("#EDE4D8"))
-    c.line(20 * mm, height - 27 * mm, width - 20 * mm, height - 27 * mm)
+    c.setStrokeColor(colors.HexColor("#EBE1D3"))
+    c.line(20 * mm, height - 29 * mm, width - 20 * mm, height - 29 * mm)
 
     y = height - 38 * mm
     c.setFont("Helvetica-Bold", 10)
@@ -117,8 +120,8 @@ def generate_order_pdf(order, packing_slip: bool = False) -> bytes:
         c.drawString(20 * mm, y, "Prices are hidden because this order is marked as a gift.")
 
     c.setFont("Helvetica", 7.5)
-    c.setFillColor(colors.HexColor("#777B73"))
-    c.drawString(20 * mm, 16 * mm, f"{settings.BRAND_NAME} — Generated document. Tax rates & legal entity details pending final launch approval.")
+    c.setFillColor(colors.HexColor("#656A61"))
+    c.drawString(20 * mm, 16 * mm, f"{settings.BRAND_NAME} — {getattr(settings, 'BRAND_TAGLINE', 'Little Moments, Wrapped in Love.')} · Tax rates & legal entity details pending final approval.")
 
     c.showPage()
     c.save()

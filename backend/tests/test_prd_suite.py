@@ -468,3 +468,191 @@ def test_health_endpoint_exempt_from_ssl_redirect(settings):
     r_https = c.get("/api/health/", HTTP_X_FORWARDED_PROTO="https")
     assert r_https.status_code == 200
     assert r_https.json()["status"] == "ok"
+
+
+def test_razorpay_signature_webhook_idempotency_and_refund(seeded_db, settings, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from unittest.mock import MagicMock
+    from apps.core.adapters import payments as pay_mod
+
+    settings.PAYMENT_PROVIDER = "razorpay"
+    settings.RAZORPAY_KEY_ID = "rzp_test_dummy_key_id"
+    settings.RAZORPAY_KEY_SECRET = "dummy_test_secret_12345"
+    settings.RAZORPAY_WEBHOOK_SECRET = "dummy_webhook_secret_67890"
+    settings.DEMO_MODE = False
+
+    # Create a Razorpay order via checkout quote & mocked Razorpay order API
+    mock_adapter = MagicMock()
+    mock_adapter.create_intent.return_value = pay_mod.PaymentIntentResult(
+        provider="razorpay",
+        provider_ref="order_test_abc123",
+        client_secret="",
+        redirect_url="",
+        mode="test",
+        key_id="rzp_test_dummy_key_id",
+    )
+    mock_adapter.create_refund.return_value = pay_mod.RefundResult(
+        provider="razorpay",
+        provider_ref="rfnd_test_999",
+        status="processing",
+        raw={"id": "rfnd_test_999", "status": "pending"},
+    )
+    monkeypatch.setattr("apps.commerce.services.get_payment_provider", lambda: mock_adapter)
+
+    c = Client()
+    var = ProductVariant.objects.get(sku="OMD-SWD-PLAIN-SAGE-ONE")
+    r_cart = _json_post(c, "/api/v1/cart/items/", {"variant_id": str(var.id), "quantity": 1})
+    ck = r_cart.json()["cart_key"]
+    r_q = _json_post(c, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck})
+    r_ord = _json_post(
+        c,
+        "/api/v1/checkout/orders/",
+        {
+            "quote_id": r_q.json()["quote_id"],
+            "email": "rzp-buyer@example.com",
+            "phone": "+919876543210",
+            "shipping_address": {
+                "recipient_name": "RZP Buyer",
+                "line1": "12 MG Road",
+                "city": "Lucknow",
+                "postal_code": "226001",
+                "country": "IN",
+            },
+        },
+        headers={"HTTP_X_CART_KEY": ck, "HTTP_IDEMPOTENCY_KEY": str(uuid.uuid4())},
+    )
+    assert r_ord.status_code == 201
+    ord_num = r_ord.json()["order_number"]
+    assert r_ord.json()["payment"]["provider"] == "razorpay"
+    assert r_ord.json()["payment"]["key_id"] == "rzp_test_dummy_key_id"
+    assert r_ord.json()["payment"]["mode"] == "test"
+
+    # Sandbox payment endpoint MUST be blocked when PAYMENT_PROVIDER=razorpay
+    r_sbx = _json_post(c, f"/api/v1/checkout/orders/{ord_num}/sandbox-pay/", {"outcome": "succeeded"})
+    assert r_sbx.status_code == 403
+
+    # Tampered signature MUST be rejected with 401 and order remains pending_payment
+    r_bad_sig = _json_post(
+        c,
+        f"/api/v1/checkout/orders/{ord_num}/verify-payment/",
+        {
+            "razorpay_order_id": "order_test_abc123",
+            "razorpay_payment_id": "pay_test_789",
+            "razorpay_signature": "bad_signature",
+        },
+    )
+    assert r_bad_sig.status_code == 401
+    assert Order.objects.get(number=ord_num).status == "pending_payment"
+
+    # Mismatched order_id rejected with 400
+    r_bad_ord = _json_post(
+        c,
+        f"/api/v1/checkout/orders/{ord_num}/verify-payment/",
+        {
+            "razorpay_order_id": "order_wrong",
+            "razorpay_payment_id": "pay_test_789",
+            "razorpay_signature": "anything",
+        },
+    )
+    assert r_bad_ord.status_code == 400
+
+    # Valid signature captures order & stores gateway_payment_id separately from order_id
+    valid_sig = hmac.new(
+        b"dummy_test_secret_12345",
+        b"order_test_abc123|pay_test_789",
+        hashlib.sha256,
+    ).hexdigest()
+    r_ok = _json_post(
+        c,
+        f"/api/v1/checkout/orders/{ord_num}/verify-payment/",
+        {
+            "razorpay_order_id": "order_test_abc123",
+            "razorpay_payment_id": "pay_test_789",
+            "razorpay_signature": valid_sig,
+        },
+    )
+    assert r_ok.status_code == 200
+    ord_obj = Order.objects.get(number=ord_num)
+    pay_obj = ord_obj.payments.first()
+    assert ord_obj.status == "paid"
+    assert pay_obj.provider_ref == "order_test_abc123"
+    assert pay_obj.gateway_payment_id == "pay_test_789"
+
+    # Razorpay webhook: invalid signature rejected (401)
+    wh_body = json.dumps(
+        {
+            "event": "payment.captured",
+            "payload": {
+                "payment": {
+                    "entity": {
+                        "id": "pay_test_789",
+                        "order_id": "order_test_abc123",
+                        "method": "upi",
+                        "notes": {"order_number": ord_num},
+                    }
+                }
+            },
+        }
+    ).encode("utf-8")
+    r_wh_bad = c.post(
+        "/api/v1/webhooks/payments/",
+        data=wh_body,
+        content_type="application/json",
+        HTTP_X_RAZORPAY_SIGNATURE="invalid",
+        HTTP_X_RAZORPAY_EVENT_ID="evt_rzp_001",
+    )
+    assert r_wh_bad.status_code == 401
+
+    # Valid webhook is idempotent (already captured on first hit, duplicate_ignored on retry)
+    wh_sig = hmac.new(b"dummy_webhook_secret_67890", wh_body, hashlib.sha256).hexdigest()
+    r_wh1 = c.post(
+        "/api/v1/webhooks/payments/",
+        data=wh_body,
+        content_type="application/json",
+        HTTP_X_RAZORPAY_SIGNATURE=wh_sig,
+        HTTP_X_RAZORPAY_EVENT_ID="evt_rzp_001",
+    )
+    assert r_wh1.status_code == 200
+    assert r_wh1.json()["status"] == "already_captured"
+    r_wh2 = c.post(
+        "/api/v1/webhooks/payments/",
+        data=wh_body,
+        content_type="application/json",
+        HTTP_X_RAZORPAY_SIGNATURE=wh_sig,
+        HTTP_X_RAZORPAY_EVENT_ID="evt_rzp_001",
+    )
+    assert r_wh2.status_code == 200
+    assert r_wh2.json()["status"] == "duplicate_ignored"
+
+    # Refund MUST pass gateway_payment_id (pay_test_789), NOT order_test_abc123!
+    from apps.commerce.services import execute_refund
+    from apps.accounts.models import AdminUser
+
+    owner = AdminUser.objects.get(email="owner@omd.local")
+    ref = execute_refund(payment=pay_obj, amount_minor=10000, reason="Test refund", actor=owner)
+    assert ref.provider_ref == "rfnd_test_999"
+    assert ref.status == "processing"
+    mock_adapter.create_refund.assert_called_once_with("pay_test_789", 10000, "INR", "Test refund")
+
+    # refund.processed webhook updates refund status to completed
+    ref_body = json.dumps(
+        {
+            "event": "refund.processed",
+            "payload": {
+                "refund": {"entity": {"id": "rfnd_test_999", "payment_id": "pay_test_789"}}
+            },
+        }
+    ).encode("utf-8")
+    ref_sig = hmac.new(b"dummy_webhook_secret_67890", ref_body, hashlib.sha256).hexdigest()
+    r_ref_wh = c.post(
+        "/api/v1/webhooks/payments/",
+        data=ref_body,
+        content_type="application/json",
+        HTTP_X_RAZORPAY_SIGNATURE=ref_sig,
+        HTTP_X_RAZORPAY_EVENT_ID="evt_rzp_rfnd_001",
+    )
+    assert r_ref_wh.status_code == 200
+    ref.refresh_from_db()
+    assert ref.status == "completed"

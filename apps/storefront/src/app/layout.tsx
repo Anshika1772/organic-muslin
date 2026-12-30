@@ -7,11 +7,11 @@ import { MiniCartDrawer } from "@/components/MiniCartDrawer";
 
 export const metadata: Metadata = {
   title: {
-    default: "Organic Muslin — Calm, Honest Baby Essentials",
-    template: "%s | Organic Muslin",
+    default: "Mridu Sut — Little Moments, Wrapped in Love.",
+    template: "%s | Mridu Sut",
   },
   description:
-    "Breathable organic muslin swaddles, gentle newborn apparel, accessories, and plastic-free gift sets designed with complete material transparency.",
+    "Mridu Sut — Little Moments, Wrapped in Love. Breathable organic muslin swaddles, gentle newborn apparel, accessories, and plastic-free gift sets designed with complete material transparency.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
