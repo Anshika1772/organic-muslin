@@ -230,6 +230,7 @@ CORS_ALLOW_HEADERS = [
     "x-cart-key",
     "x-admin-token",
     "x-customer-token",
+    "x-test-checkout-key",
 ]
 CORS_EXPOSE_HEADERS = ["x-request-id", "retry-after", "content-disposition"]
 CSRF_TRUSTED_ORIGINS = [
@@ -306,11 +307,27 @@ PAYMENT_WEBHOOK_SECRET = os.getenv("PAYMENT_WEBHOOK_SECRET", "sandbox-webhook-se
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
 RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
-SHIPPING_PROVIDER = os.getenv("SHIPPING_PROVIDER", "sandbox")
+SHIPPING_PROVIDER = os.getenv("SHIPPING_PROVIDER", "sandbox").lower()
 SHIPPING_WEBHOOK_SECRET = os.getenv("SHIPPING_WEBHOOK_SECRET", "sandbox-shipping-secret-change-in-production")
-EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "console")
+SHIPROCKET_EMAIL = os.getenv("SHIPROCKET_EMAIL", "")
+SHIPROCKET_PASSWORD = os.getenv("SHIPROCKET_PASSWORD", "")
+SHIPROCKET_API_TOKEN = os.getenv("SHIPROCKET_API_TOKEN", "")
+SHIPROCKET_PICKUP_LOCATION = os.getenv("SHIPROCKET_PICKUP_LOCATION", "Primary")
+# Explicit safety gate: never book real shipments unless explicitly enabled
+SHIPROCKET_LIVE_BOOKING_ENABLED = os.getenv("SHIPROCKET_LIVE_BOOKING_ENABLED", "false").lower() in ("1", "true", "yes")
+EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "console").lower()
 EMAIL_FROM_ADDRESS = os.getenv("EMAIL_FROM_ADDRESS", "noreply@example.com")
-WHATSAPP_PROVIDER = os.getenv("WHATSAPP_PROVIDER", "sandbox")
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+WHATSAPP_PROVIDER = os.getenv("WHATSAPP_PROVIDER", "sandbox").lower()
+
+# Store checkout mode: "open" | "test_closed"
+# Fail-closed in production: unset/empty/unknown defaults to "test_closed"
+_raw_store_mode = os.getenv("STORE_MODE", "").strip().lower()
+if _raw_store_mode in ("open", "test_closed"):
+    STORE_MODE = _raw_store_mode
+else:
+    STORE_MODE = "test_closed" if IS_PRODUCTION else "open"
+TEST_CHECKOUT_ACCESS_KEY = os.getenv("TEST_CHECKOUT_ACCESS_KEY", "")
 
 # ---------- Business Defaults (All PROPOSED & configurable in Admin Settings) ----------
 DEFAULT_RESERVATION_MINUTES = 15  # BR-S02
@@ -362,6 +379,16 @@ if IS_PRODUCTION:
         if not S3_BUCKET_NAME or not S3_ACCESS_KEY_ID or not S3_SECRET_ACCESS_KEY:
             raise ImproperlyConfigured(
                 "S3_BUCKET_NAME, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when STORAGE_BACKEND=s3 or r2."
+            )
+    if EMAIL_PROVIDER == "resend":
+        if not RESEND_API_KEY or not EMAIL_FROM_ADDRESS or EMAIL_FROM_ADDRESS == "noreply@example.com":
+            raise ImproperlyConfigured(
+                "RESEND_API_KEY and a verified EMAIL_FROM_ADDRESS are required when EMAIL_PROVIDER=resend."
+            )
+    if SHIPPING_PROVIDER == "shiprocket":
+        if not SHIPROCKET_API_TOKEN and (not SHIPROCKET_EMAIL or not SHIPROCKET_PASSWORD):
+            raise ImproperlyConfigured(
+                "SHIPROCKET_API_TOKEN or SHIPROCKET_EMAIL + SHIPROCKET_PASSWORD are required when SHIPPING_PROVIDER=shiprocket."
             )
 
     # TLS proxy & HSTS hardening for Render

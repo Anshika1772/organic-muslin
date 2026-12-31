@@ -26,6 +26,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     "x-cart-key",
     "x-country",
     "x-customer-token",
+    "x-test-checkout-key",
     "idempotency-key",
     "x-csrftoken",
     "x-webhook-signature",

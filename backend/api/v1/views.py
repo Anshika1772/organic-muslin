@@ -287,6 +287,7 @@ def storefront_config(request):
             "tagline": settings.BRAND_TAGLINE,
             "base_currency": settings.BASE_CURRENCY,
             "payment_mode": settings.PAYMENT_PROVIDER,
+            "store_mode": settings.STORE_MODE,
             "gift_wrap_price_minor": settings.DEFAULT_GIFT_WRAP_PRICE_MINOR,
             "countries": countries,
             "announcement": banner.body if banner else None,
@@ -878,7 +879,8 @@ def cart_coupon(request):
 
 @api_view(["POST"])
 def checkout_quote(request):
-    ensure_checkout_enabled()
+    test_key = request.META.get("HTTP_X_TEST_CHECKOUT_KEY", "")
+    ensure_checkout_enabled(test_key)
     cart, new_key = get_or_create_cart(request)
     addr = request.data.get("shipping_address") or {}
     country_code = addr.get("country") or request.data.get("country") or "IN"
@@ -890,6 +892,7 @@ def checkout_quote(request):
         gift_wrap=bool(request.data.get("gift_wrap", False)),
         customer=request.customer,
         email=request.data.get("email", ""),
+        test_checkout_key=test_key,
     )
     resp = Response(data)
     _set_cart_cookie(resp, new_key)
@@ -898,7 +901,8 @@ def checkout_quote(request):
 
 @api_view(["POST"])
 def checkout_create_order(request):
-    ensure_checkout_enabled()
+    test_key = request.META.get("HTTP_X_TEST_CHECKOUT_KEY", "")
+    ensure_checkout_enabled(test_key)
     idem_key = request.META.get("HTTP_IDEMPOTENCY_KEY", "").strip()
     cart, new_key = get_or_create_cart(request)
     data = request.data
@@ -916,6 +920,7 @@ def checkout_create_order(request):
         marketing_consent=bool(data.get("marketing_consent", False)),
         customer=request.customer,
         return_url=data.get("return_url", ""),
+        test_checkout_key=test_key,
     )
     resp = Response(result, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
     _set_cart_cookie(resp, new_key)

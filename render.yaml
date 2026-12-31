@@ -40,6 +40,26 @@ services:
         value: razorpay
       - key: ALLOW_SANDBOX_PAYMENTS
         value: "false"
+      - key: STORE_MODE
+        value: test_closed
+      - key: TEST_CHECKOUT_ACCESS_KEY
+        sync: false
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SHIPPING_PROVIDER
+        sync: false
+      - key: SHIPROCKET_EMAIL
+        sync: false
+      - key: SHIPROCKET_PASSWORD
+        sync: false
+      - key: SHIPROCKET_API_TOKEN
+        sync: false
+      - key: SHIPROCKET_PICKUP_LOCATION
+        sync: false
+      - key: SHIPROCKET_LIVE_BOOKING_ENABLED
+        value: "false"
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
@@ -126,6 +146,26 @@ services:
         value: razorpay
       - key: ALLOW_SANDBOX_PAYMENTS
         value: "false"
+      - key: STORE_MODE
+        value: test_closed
+      - key: TEST_CHECKOUT_ACCESS_KEY
+        sync: false
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SHIPPING_PROVIDER
+        sync: false
+      - key: SHIPROCKET_EMAIL
+        sync: false
+      - key: SHIPROCKET_PASSWORD
+        sync: false
+      - key: SHIPROCKET_API_TOKEN
+        sync: false
+      - key: SHIPROCKET_PICKUP_LOCATION
+        sync: false
+      - key: SHIPROCKET_LIVE_BOOKING_ENABLED
+        value: "false"
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
@@ -189,6 +229,26 @@ services:
       - key: PAYMENT_PROVIDER
         value: razorpay
       - key: ALLOW_SANDBOX_PAYMENTS
+        value: "false"
+      - key: STORE_MODE
+        value: test_closed
+      - key: TEST_CHECKOUT_ACCESS_KEY
+        sync: false
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SHIPPING_PROVIDER
+        sync: false
+      - key: SHIPROCKET_EMAIL
+        sync: false
+      - key: SHIPROCKET_PASSWORD
+        sync: false
+      - key: SHIPROCKET_API_TOKEN
+        sync: false
+      - key: SHIPROCKET_PICKUP_LOCATION
+        sync: false
+      - key: SHIPROCKET_LIVE_BOOKING_ENABLED
         value: "false"
       - key: RAZORPAY_KEY_ID
         sync: false

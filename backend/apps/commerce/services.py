@@ -7,6 +7,7 @@ BR-R01..R10 (Returns, Inspection, Refund allocation & balance guard)
 """
 from datetime import timedelta
 import hashlib
+import hmac
 import json
 import uuid
 from django.conf import settings
@@ -354,8 +355,13 @@ def set_cart_item(cart: Cart, variant_id: str, quantity: int) -> dict:
 
 # ---------- Checkout Quote & Order Creation ----------
 
-def ensure_checkout_enabled() -> None:
-    """Block transactional checkout (quotes, orders, stock reservations, intents) in production sandbox preview mode."""
+def ensure_checkout_enabled(test_checkout_key: str | None = None) -> None:
+    """
+    Enforce backend checkout gates:
+    1. Production + sandbox provider -> 503 CHECKOUT_UNAVAILABLE (preview mode).
+    2. STORE_MODE=test_closed (or missing/invalid in production) -> fail-closed 503 CHECKOUT_CLOSED
+       unless caller presents a valid X-Test-Checkout-Key matching TEST_CHECKOUT_ACCESS_KEY.
+    """
     is_prod = bool(getattr(settings, "IS_PRODUCTION", False)) or (
         str(getattr(settings, "DJANGO_ENV", "development")).lower() == "production"
     )
@@ -367,6 +373,22 @@ def ensure_checkout_enabled() -> None:
             503,
         )
 
+    raw_mode = str(getattr(settings, "STORE_MODE", "") or "").strip().lower()
+    if raw_mode in ("open", "test_closed"):
+        store_mode = raw_mode
+    else:
+        store_mode = "test_closed" if is_prod else "open"
+
+    if store_mode == "test_closed":
+        configured_key = str(getattr(settings, "TEST_CHECKOUT_ACCESS_KEY", "") or "").strip()
+        provided_key = str(test_checkout_key or "").strip()
+        if not configured_key or not provided_key or not hmac.compare_digest(provided_key, configured_key):
+            raise PRDAPIException(
+                "CHECKOUT_CLOSED",
+                "Store is currently closed to real orders (test mode).",
+                503,
+            )
+
 
 def build_checkout_quote(
     cart: Cart,
@@ -376,9 +398,10 @@ def build_checkout_quote(
     gift_wrap: bool = False,
     customer=None,
     email: str = "",
+    test_checkout_key: str | None = None,
 ) -> dict:
     """PRD 36.7: Server-calculated quote valid for 15 minutes."""
-    ensure_checkout_enabled()
+    ensure_checkout_enabled(test_checkout_key)
     cc = (country_code or "").strip().upper()
     country = Country.objects.filter(code=cc, active=True).first()
     if not country:
@@ -540,6 +563,7 @@ def create_order_from_checkout(
     marketing_consent: bool = False,
     customer=None,
     return_url: str = "",
+    test_checkout_key: str | None = None,
 ) -> tuple[dict, bool]:
     """
     PRD 36.8: Single atomic DB transaction:
@@ -549,7 +573,7 @@ def create_order_from_checkout(
     - Creates Order, OrderItems (snapshots), OrderEvent, Payment intent (Sandbox/adapter)
     Returns (response_dict, created_bool)
     """
-    ensure_checkout_enabled()
+    ensure_checkout_enabled(test_checkout_key)
     if not idempotency_key or len(idempotency_key) > 64:
         raise PRDAPIException("VALIDATION_ERROR", "Idempotency-Key header is required.", 400, {"idempotency_key": "Required."})
 
@@ -631,6 +655,7 @@ def create_order_from_checkout(
             gift_wrap=gift_wrap,
             customer=customer,
             email=clean_email,
+            test_checkout_key=test_checkout_key,
         )
 
         # If client supplied an older quote_id whose total differs, notify PRICE_CHANGED (BR-P05, 36.7)
