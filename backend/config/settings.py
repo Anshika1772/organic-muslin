@@ -259,7 +259,13 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 PRIVATE_MEDIA_ROOT = BASE_DIR / "private_media"
 MEDIA_CDN_BASE_URL = os.getenv("MEDIA_CDN_BASE_URL", "http://localhost:8000/media")
-STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local")  # local | s3
+STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local").lower()  # local | s3 | r2
+S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "")
+S3_REGION = os.getenv("S3_REGION", "auto")
+S3_ENDPOINT_URL = os.getenv("S3_ENDPOINT_URL", "")
+S3_ACCESS_KEY_ID = os.getenv("S3_ACCESS_KEY_ID", "")
+S3_SECRET_ACCESS_KEY = os.getenv("S3_SECRET_ACCESS_KEY", "")
+ADMIN_ALERT_EMAIL = os.getenv("ADMIN_ALERT_EMAIL", "")
 
 # ---------- Provider Adapter Configuration (All TBD — Sandbox defaults) ----------
 PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "sandbox").lower()
@@ -319,6 +325,11 @@ if IS_PRODUCTION:
             raise ImproperlyConfigured("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required when PAYMENT_PROVIDER=razorpay.")
         if not RAZORPAY_WEBHOOK_SECRET:
             raise ImproperlyConfigured("RAZORPAY_WEBHOOK_SECRET is required when PAYMENT_PROVIDER=razorpay.")
+    if STORAGE_BACKEND in ("s3", "r2"):
+        if not S3_BUCKET_NAME or not S3_ACCESS_KEY_ID or not S3_SECRET_ACCESS_KEY:
+            raise ImproperlyConfigured(
+                "S3_BUCKET_NAME, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when STORAGE_BACKEND=s3 or r2."
+            )
 
     # TLS proxy & HSTS hardening for Render
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

@@ -61,7 +61,14 @@ from apps.commerce.services import (
     get_refundable_balance,
     transition_order_status,
 )
-from apps.core.adapters.storage import get_object_storage
+from django.core import signing
+from apps.core.adapters.storage import (
+    DEFAULT_PRIVATE_URL_TTL_SECONDS,
+    get_object_storage,
+    parse_private_uri,
+    sign_private_media_token,
+    verify_private_media_token,
+)
 from apps.core.exceptions import PRDAPIException
 from apps.core.permissions import (
     ROLE_PERMISSIONS_MATRIX,
@@ -965,6 +972,20 @@ def admin_order_pdf(request, order_id):
 
 # ==================== RETURNS & REFUNDS (API-36, API-37) ====================
 
+def _build_admin_return_photo_urls(photos: list, admin_id) -> list[str]:
+    if not photos or not admin_id:
+        return []
+    urls = []
+    for p in photos:
+        if isinstance(p, str) and p.startswith("private://returns/"):
+            try:
+                tok = sign_private_media_token(p, scope="admin", actor_id=str(admin_id))
+                urls.append(f"/api/v1/admin/returns/photo/?token={tok}")
+            except ValueError:
+                continue
+    return urls
+
+
 @api_view(["GET"])
 def admin_returns(request):
     admin = require_admin_permission(request, "returns", "R")
@@ -984,6 +1005,7 @@ def admin_returns(request):
                     "reason": r.reason,
                     "comment": r.comment,
                     "photos": r.photos or [],
+                    "photo_urls": _build_admin_return_photo_urls(r.photos or [], admin.id),
                     "decision_note": r.decision_note,
                     "inspection_note": r.inspection_note,
                     "suggested_refund_minor": compute_return_refund_amount(r),
@@ -1006,6 +1028,40 @@ def admin_returns(request):
             "total": qs.count(),
         }
     )
+
+
+@api_view(["GET"])
+def admin_return_photo(request):
+    """Serve a private return photo to an authenticated admin with returns:R permission."""
+    admin = require_admin_permission(request, "returns", "R")
+    token = request.query_params.get("token", "")
+    try:
+        data = verify_private_media_token(token, max_age=DEFAULT_PRIVATE_URL_TTL_SECONDS)
+    except signing.SignatureExpired:
+        raise PRDAPIException("PERMISSION_DENIED", "Media link has expired.", 403)
+    except (signing.BadSignature, ValueError):
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid media link.", 403)
+
+    if data["scope"] != "admin" or data["actor_id"] != str(admin.id):
+        raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    uri = data["uri"]
+    folder, filename = parse_private_uri(uri)
+    if folder != "returns":
+        raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    try:
+        content, content_type = get_object_storage().read_private(uri)
+    except FileNotFoundError:
+        raise PRDAPIException("NOT_FOUND", "File not found.", 404)
+    except ValueError:
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid media path.", 403)
+
+    resp = HttpResponse(content, content_type=content_type)
+    resp["Cache-Control"] = "private, no-store"
+    resp["X-Content-Type-Options"] = "nosniff"
+    resp["Content-Disposition"] = f'inline; filename="{filename}"'
+    return resp
 
 
 @api_view(["PATCH"])

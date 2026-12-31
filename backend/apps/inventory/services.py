@@ -6,6 +6,7 @@ Inventory management services enforcing BR-S01 to BR-S08:
 - Low-stock alerts fired once per crossing (BR-S07)
 - Append-only movement ledger for every change (BR-S08)
 """
+import os
 from django.db import transaction
 from django.utils import timezone
 from apps.audit.services import log_audit_event
@@ -72,9 +73,10 @@ def _check_and_create_low_stock_alert(variant: ProductVariant, inv: Inventory):
                 available_at_alert=available,
                 status="open",
             )
+            alert_recipient = os.getenv("ADMIN_ALERT_EMAIL", "").strip() or "operations@example.com"
             dispatch_email_notification(
                 "admin_alert",
-                "operations@example.com",
+                alert_recipient,
                 {
                     "alert_type": f"Low Stock ({variant.sku})",
                     "detail": f"Variant {variant.sku} has {available} available (threshold {threshold}).",

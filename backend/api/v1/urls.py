@@ -43,6 +43,7 @@ urlpatterns = [
     path("orders/<uuid:order_id>/cancel/", views.order_cancel, name="order-cancel"),
     path("returns/", views.returns_create, name="returns-create"),
     path("uploads/", views.customer_upload_image, name="customer-upload"),
+    path("uploads/private/", views.customer_private_media, name="customer-private-media"),
     # Webhooks (API-19, API-24)
     path("webhooks/payments/", views.webhook_payments, name="webhook-payments"),
     path("webhooks/shipping/", views.webhook_shipping, name="webhook-shipping"),

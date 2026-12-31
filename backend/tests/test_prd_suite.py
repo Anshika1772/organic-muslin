@@ -656,3 +656,146 @@ def test_razorpay_signature_webhook_idempotency_and_refund(seeded_db, settings, 
     assert r_ref_wh.status_code == 200
     ref.refresh_from_db()
     assert ref.status == "completed"
+
+
+def test_razorpay_order_paid_amount_mismatch_and_refund_failed(seeded_db, settings, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    from unittest.mock import MagicMock
+    from apps.core.adapters import payments as pay_mod
+    from apps.commerce.models import Refund
+    from apps.accounts.models import AdminUser
+
+    settings.PAYMENT_PROVIDER = "razorpay"
+    settings.RAZORPAY_KEY_ID = "rzp_test_dummy_key_id"
+    settings.RAZORPAY_KEY_SECRET = "dummy_test_secret_12345"
+    settings.RAZORPAY_WEBHOOK_SECRET = "dummy_webhook_secret_67890"
+    settings.DEMO_MODE = False
+
+    mock_adapter = MagicMock()
+    mock_adapter.create_intent.return_value = pay_mod.PaymentIntentResult(
+        provider="razorpay",
+        provider_ref="order_test_edge1",
+        client_secret="",
+        redirect_url="",
+        mode="test",
+        key_id="rzp_test_dummy_key_id",
+    )
+    monkeypatch.setattr("apps.commerce.services.get_payment_provider", lambda: mock_adapter)
+
+    c = Client()
+    var = ProductVariant.objects.get(sku="OMD-SWD-PLAIN-SAGE-ONE")
+    r_cart = _json_post(c, "/api/v1/cart/items/", {"variant_id": str(var.id), "quantity": 1})
+    ck = r_cart.json()["cart_key"]
+    r_q = _json_post(c, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck})
+    r_ord = _json_post(
+        c,
+        "/api/v1/checkout/orders/",
+        {
+            "quote_id": r_q.json()["quote_id"],
+            "email": "edge@example.com",
+            "phone": "+919876543211",
+            "shipping_address": {
+                "recipient_name": "Edge Buyer",
+                "line1": "10 Road",
+                "city": "Lucknow",
+                "postal_code": "226001",
+                "country": "IN",
+            },
+        },
+        headers={"HTTP_X_CART_KEY": ck, "HTTP_IDEMPOTENCY_KEY": str(uuid.uuid4())},
+    )
+    assert r_ord.status_code == 201
+    ord_num = r_ord.json()["order_number"]
+    ord_obj = Order.objects.get(number=ord_num)
+
+    # 1. Amount mismatch MUST NOT mark order paid
+    bad_amt_body = json.dumps(
+        {
+            "event": "order.paid",
+            "payload": {
+                "order": {
+                    "entity": {
+                        "id": "order_test_edge1",
+                        "amount": 100,
+                        "currency": "INR",
+                        "notes": {"order_number": ord_num},
+                    }
+                }
+            },
+        }
+    ).encode("utf-8")
+    sig_bad = hmac.new(b"dummy_webhook_secret_67890", bad_amt_body, hashlib.sha256).hexdigest()
+    r_bad = c.post(
+        "/api/v1/webhooks/payments/",
+        data=bad_amt_body,
+        content_type="application/json",
+        HTTP_X_RAZORPAY_SIGNATURE=sig_bad,
+        HTTP_X_RAZORPAY_EVENT_ID="evt_rzp_bad_amt",
+    )
+    assert r_bad.status_code == 200
+    assert r_bad.json()["status"] == "amount_mismatch_logged"
+    ord_obj.refresh_from_db()
+    assert ord_obj.status == "pending_payment"
+    assert AuditLog.objects.filter(action="webhook_amount_mismatch").exists()
+
+    # 2. order.paid with order.entity ONLY (no payment.entity) captures order cleanly
+    ok_body = json.dumps(
+        {
+            "event": "order.paid",
+            "payload": {
+                "order": {
+                    "entity": {
+                        "id": "order_test_edge1",
+                        "amount": ord_obj.total_minor,
+                        "currency": ord_obj.currency,
+                        "notes": {"order_number": ord_num},
+                    }
+                }
+            },
+        }
+    ).encode("utf-8")
+    sig_ok = hmac.new(b"dummy_webhook_secret_67890", ok_body, hashlib.sha256).hexdigest()
+    r_ok = c.post(
+        "/api/v1/webhooks/payments/",
+        data=ok_body,
+        content_type="application/json",
+        HTTP_X_RAZORPAY_SIGNATURE=sig_ok,
+        HTTP_X_RAZORPAY_EVENT_ID="evt_rzp_ord_paid_only",
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "captured"
+    ord_obj.refresh_from_db()
+    assert ord_obj.status == "paid"
+
+    # 3. refund.failed updates refund record to failed and logs audit event
+    pay_obj = ord_obj.payments.first()
+    owner = AdminUser.objects.get(email="owner@omd.local")
+    ref = Refund.objects.create(
+        payment=pay_obj,
+        amount_minor=5000,
+        reason="Edge test",
+        status="processing",
+        provider_ref="rfnd_fail_1",
+        requested_by=owner,
+        approved_by=owner,
+    )
+    rf_body = json.dumps(
+        {
+            "event": "refund.failed",
+            "payload": {"refund": {"entity": {"id": "rfnd_fail_1", "payment_id": "pay_fail_1"}}},
+        }
+    ).encode("utf-8")
+    sig_rf = hmac.new(b"dummy_webhook_secret_67890", rf_body, hashlib.sha256).hexdigest()
+    r_rf = c.post(
+        "/api/v1/webhooks/payments/",
+        data=rf_body,
+        content_type="application/json",
+        HTTP_X_RAZORPAY_SIGNATURE=sig_rf,
+        HTTP_X_RAZORPAY_EVENT_ID="evt_rzp_rfnd_fail",
+    )
+    assert r_rf.status_code == 200
+    ref.refresh_from_db()
+    assert ref.status == "failed"
+    assert AuditLog.objects.filter(action="webhook_refund_failed").exists()

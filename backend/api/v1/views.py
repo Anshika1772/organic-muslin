@@ -55,7 +55,14 @@ from apps.core.adapters.payments import (
     verify_razorpay_checkout_signature,
     verify_razorpay_webhook_signature,
 )
-from apps.core.adapters.storage import get_object_storage
+from django.core import signing
+from apps.core.adapters.storage import (
+    DEFAULT_PRIVATE_URL_TTL_SECONDS,
+    get_object_storage,
+    parse_private_uri,
+    sign_private_media_token,
+    verify_private_media_token,
+)
 from apps.core.crypto import compute_webhook_signature, verify_webhook_signature
 from apps.core.exceptions import PRDAPIException
 from apps.core.permissions import IsAuthenticatedCustomer, IsVerifiedCustomer
@@ -140,7 +147,21 @@ def _serialize_product_card(product: Product, country_code: str = "IN") -> dict:
     }
 
 
-def _serialize_order_detail(order: Order) -> dict:
+def _build_customer_return_photo_urls(photos: list, customer_id) -> list[str]:
+    if not photos or not customer_id:
+        return []
+    urls = []
+    for p in photos:
+        if isinstance(p, str) and p.startswith("private://returns/"):
+            try:
+                tok = sign_private_media_token(p, scope="customer", actor_id=str(customer_id))
+                urls.append(f"/api/v1/uploads/private/?token={tok}")
+            except ValueError:
+                continue
+    return urls
+
+
+def _serialize_order_detail(order: Order, include_return_photos: bool = False) -> dict:
     items = [
         {
             "id": str(oi.id),
@@ -228,6 +249,11 @@ def _serialize_order_detail(order: Order) -> dict:
                 "reason": r.reason,
                 "decision_note": r.decision_note,
                 "created_at": r.created_at.isoformat(),
+                **(
+                    {"photo_urls": _build_customer_return_photo_urls(r.photos or [], order.customer_id)}
+                    if include_return_photos and order.customer_id
+                    else {}
+                ),
             }
             for r in order.returns.all()
         ],
@@ -487,7 +513,7 @@ def _serialize_address(a: Address) -> dict:
 @permission_classes([IsAuthenticatedCustomer])
 def customer_orders(request):
     orders = Order.objects.filter(customer=request.customer).prefetch_related("items", "shipments", "payments", "events", "returns")
-    return Response({"items": [_serialize_order_detail(o) for o in orders], "total": orders.count()})
+    return Response({"items": [_serialize_order_detail(o, include_return_photos=True) for o in orders], "total": orders.count()})
 
 
 @api_view(["GET"])
@@ -496,7 +522,7 @@ def customer_order_detail(request, order_id):
     order = Order.objects.filter(Q(id=order_id) if _is_uuid(order_id) else Q(number=order_id), customer=request.customer).first()
     if not order:
         raise PRDAPIException("NOT_FOUND", "Order not found.", 404)
-    return Response(_serialize_order_detail(order))
+    return Response(_serialize_order_detail(order, include_return_photos=True))
 
 
 @api_view(["GET", "POST"])
@@ -997,14 +1023,21 @@ def webhook_payments(request):
             or f"rzp_{hashlib.sha256(raw_body).hexdigest()[:32]}"
         )
         pay_entity = (body.get("payload") or {}).get("payment", {}).get("entity", {}) or {}
+        ord_entity = (body.get("payload") or {}).get("order", {}).get("entity", {}) or {}
         ref_entity = (body.get("payload") or {}).get("refund", {}).get("entity", {}) or {}
         norm_payload = {
-            "provider_ref": str(pay_entity.get("order_id") or ""),
+            "provider_ref": str(pay_entity.get("order_id") or ord_entity.get("id") or ""),
             "gateway_payment_id": str(pay_entity.get("id") or ref_entity.get("payment_id") or ""),
-            "order_number": str((pay_entity.get("notes") or {}).get("order_number") or ""),
+            "order_number": str(
+                (pay_entity.get("notes") or {}).get("order_number")
+                or (ord_entity.get("notes") or {}).get("order_number")
+                or ""
+            ),
             "method": str(pay_entity.get("method") or "razorpay"),
             "failure_code": str(pay_entity.get("error_code") or "payment_failed"),
             "refund_id": str(ref_entity.get("id") or ""),
+            "amount_minor": pay_entity.get("amount") if pay_entity.get("amount") is not None else ord_entity.get("amount"),
+            "currency": str(pay_entity.get("currency") or ord_entity.get("currency") or ""),
         }
         result = process_payment_webhook("razorpay", event_id, event_type, norm_payload)
         return Response(result, status=200)
@@ -1071,12 +1104,24 @@ def returns_create(request):
     order = Order.objects.filter(id=order_id, customer=request.customer).first()
     if not order:
         raise PRDAPIException("NOT_FOUND", "Order not found.", 404)
+    photos = request.data.get("photos") or []
+    for p in photos:
+        if isinstance(p, str) and p.startswith("private://"):
+            try:
+                folder, _ = parse_private_uri(p)
+            except ValueError:
+                raise PRDAPIException("VALIDATION_ERROR", "Invalid return photo reference.", 400)
+            if folder != "returns":
+                raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+            for rr in ReturnRequest.objects.select_related("order").exclude(photos=[]).only("id", "photos", "order__customer_id"):
+                if p in (rr.photos or []) and rr.order.customer_id != request.customer.id:
+                    raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this photo.", 403)
     ret = create_return_request(
         order=order,
         items_payload=request.data.get("items") or [],
         reason=request.data.get("reason", ""),
         comment=request.data.get("comment", ""),
-        photos=request.data.get("photos") or [],
+        photos=photos,
     )
     return Response({"id": str(ret.id), "return_number": ret.number, "status": ret.status}, status=201)
 
@@ -1245,8 +1290,55 @@ def customer_upload_image(request):
         ext = validate_upload_file(f, kind="image", max_mb=5)
     except ValueError as exc:
         raise PRDAPIException("VALIDATION_ERROR", str(exc), 400)
-    url = get_object_storage().save(f, folder="returns", ext=ext, private=False)
-    return Response({"url": url}, status=201)
+    uri = get_object_storage().save(f, folder="returns", ext=ext, private=True)
+    token = sign_private_media_token(uri, scope="customer", actor_id=str(request.customer.id))
+    return Response(
+        {
+            "url": uri,
+            "signed_url": f"/api/v1/uploads/private/?token={token}",
+            "expires_in": DEFAULT_PRIVATE_URL_TTL_SECONDS,
+        },
+        status=201,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticatedCustomer])
+def customer_private_media(request):
+    """Serve a customer's own private return photo using a short-lived HMAC-signed token."""
+    token = request.query_params.get("token", "")
+    try:
+        data = verify_private_media_token(token, max_age=DEFAULT_PRIVATE_URL_TTL_SECONDS)
+    except signing.SignatureExpired:
+        raise PRDAPIException("PERMISSION_DENIED", "Media link has expired.", 403)
+    except (signing.BadSignature, ValueError):
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid media link.", 403)
+
+    if data["scope"] != "customer" or data["actor_id"] != str(request.customer.id):
+        raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    uri = data["uri"]
+    folder, filename = parse_private_uri(uri)
+    if folder != "returns":
+        raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    # Re-verify live ownership if attached to a return request
+    for rr in ReturnRequest.objects.select_related("order").exclude(photos=[]).only("id", "photos", "order__customer_id"):
+        if uri in (rr.photos or []) and rr.order.customer_id != request.customer.id:
+            raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    try:
+        content, content_type = get_object_storage().read_private(uri)
+    except FileNotFoundError:
+        raise PRDAPIException("NOT_FOUND", "File not found.", 404)
+    except ValueError:
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid media path.", 403)
+
+    resp = HttpResponse(content, content_type=content_type)
+    resp["Cache-Control"] = "private, no-store"
+    resp["X-Content-Type-Options"] = "nosniff"
+    resp["Content-Disposition"] = f'inline; filename="{filename}"'
+    return resp
 
 
 def _is_uuid(val: str) -> bool:

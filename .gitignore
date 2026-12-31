@@ -33,6 +33,7 @@ pnpm-debug.log*
 # Uploaded private files / generated media
 backend/media/uploads/
 backend/media/products/
+backend/media/returns/
 backend/private_media/
 
 # Playwright

@@ -792,6 +792,14 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
             payment = Payment.objects.select_related("order").filter(provider=provider, provider_ref=provider_ref).first()
         if not payment and gateway_payment_id:
             payment = Payment.objects.select_related("order").filter(provider=provider, gateway_payment_id=gateway_payment_id).first()
+        if not payment and payload.get("refund_id"):
+            ref_match = (
+                Refund.objects.select_related("payment", "payment__order")
+                .filter(provider_ref=payload["refund_id"], payment__provider=provider)
+                .first()
+            )
+            if ref_match:
+                payment = ref_match.payment
         if not payment and order_number:
             order = Order.objects.filter(number=order_number).first()
             if order:
@@ -810,6 +818,36 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
         order = Order.objects.select_for_update().get(pk=payment.order_id)
 
         if event_type in ("payment.captured", "payment_intent.succeeded", "order.paid", "captured"):
+            # Cross-check captured amount/currency when provided by the gateway webhook
+            wh_amount = payload.get("amount_minor")
+            wh_currency = (payload.get("currency") or "").strip().upper()
+            if wh_amount is not None and int(wh_amount) != order.total_minor:
+                log_audit_event(
+                    actor_type="system",
+                    action="webhook_amount_mismatch",
+                    entity="payment_events",
+                    entity_id=event.id,
+                    after={
+                        "order_number": order.number,
+                        "expected_minor": order.total_minor,
+                        "received_minor": int(wh_amount),
+                    },
+                )
+                return {"status": "amount_mismatch_logged", "order_number": order.number}
+            if wh_currency and wh_currency != order.currency.upper():
+                log_audit_event(
+                    actor_type="system",
+                    action="webhook_currency_mismatch",
+                    entity="payment_events",
+                    entity_id=event.id,
+                    after={
+                        "order_number": order.number,
+                        "expected_currency": order.currency.upper(),
+                        "received_currency": wh_currency,
+                    },
+                )
+                return {"status": "currency_mismatch_logged", "order_number": order.number}
+
             if gateway_payment_id and not payment.gateway_payment_id:
                 payment.gateway_payment_id = gateway_payment_id
             if payment.status == "captured":
@@ -822,14 +860,37 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
             payment.save(update_fields=["status", "captured_at", "method", "gateway_payment_id", "updated_at"])
 
             prev_status = order.status
+            late_capture_oos = False
             if not order.stock_committed:
                 items = [(oi.variant, oi.quantity) for oi in order.items.select_related("variant", "variant__product")]
                 if order.stock_released:
-                    # Re-reserve if somehow released before late capture
-                    reserve_stock_for_items(items, order.id)
-                    order.stock_released = False
-                commit_reserved_stock_to_sale(items, order.id)
-                order.stock_committed = True
+                    try:
+                        # Re-reserve if somehow released before late capture
+                        reserve_stock_for_items(items, order.id)
+                        order.stock_released = False
+                    except PRDAPIException:
+                        late_capture_oos = True
+                        log_audit_event(
+                            actor_type="system",
+                            action="webhook_late_capture_oos",
+                            entity="orders",
+                            entity_id=order.id,
+                            after={"order_number": order.number, "provider_ref": payment.provider_ref},
+                        )
+                        import os
+                        dispatch_email_notification(
+                            "admin_alert",
+                            os.getenv("ADMIN_ALERT_EMAIL", "").strip() or "operations@example.com",
+                            {
+                                "alert_type": f"Late Payment Capture OOS ({order.number})",
+                                "detail": f"Order {order.number} captured after reservation expired and stock is insufficient. Manual refund or restock required.",
+                            },
+                            ref_type="order",
+                            ref_id=order.id,
+                        )
+                if not late_capture_oos:
+                    commit_reserved_stock_to_sale(items, order.id)
+                    order.stock_committed = True
 
             order.status = "paid"
             order.save(update_fields=["status", "stock_committed", "stock_released", "updated_at"])
@@ -917,6 +978,21 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
                     updated_at=now,
                 )
             return {"status": "refund_processed", "order_number": order.number}
+
+        elif event_type == "refund.failed":
+            refund_ref = payload.get("refund_id") or ""
+            if refund_ref:
+                Refund.objects.filter(payment=payment, provider_ref=refund_ref).exclude(status="completed").update(
+                    status="failed",
+                    updated_at=now,
+                )
+                log_audit_event(
+                    actor_type="system",
+                    action="webhook_refund_failed",
+                    entity="refunds",
+                    after={"order_number": order.number, "refund_ref": refund_ref},
+                )
+            return {"status": "refund_failed", "order_number": order.number}
 
         return {"status": "ignored"}
 
