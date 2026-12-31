@@ -32,6 +32,8 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     "x-webhook-signature",
     "x-webhook-timestamp",
     "x-forwarded-for",
+    "origin",
+    "referer",
     "user-agent",
   ];
   for (const name of forwardHeaders) {

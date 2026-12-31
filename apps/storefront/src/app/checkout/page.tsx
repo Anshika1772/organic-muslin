@@ -66,6 +66,56 @@ export default function CheckoutPage() {
     typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `idem-${Date.now()}`
   );
 
+  // Browser test-access gate state (used only when store_mode === "test_closed")
+  const isTestClosed = config?.store_mode === "test_closed";
+  const [testGateChecked, setTestGateChecked] = useState(false);
+  const [testUnlocked, setTestUnlocked] = useState(false);
+  const [testCsrf, setTestCsrf] = useState("");
+  const [testKeyInput, setTestKeyInput] = useState("");
+  const [testGateBusy, setTestGateBusy] = useState(false);
+  const [testGateError, setTestGateError] = useState("");
+
+  useEffect(() => {
+    if (!isTestClosed) {
+      setTestGateChecked(true);
+      setTestUnlocked(true);
+      return;
+    }
+    setTestGateChecked(false);
+    apiFetch<{ store_mode: string; unlocked: boolean; csrf_token: string }>("/checkout/test-access/")
+      .then((res) => {
+        setTestUnlocked(Boolean(res.unlocked));
+        setTestCsrf(res.csrf_token || "");
+      })
+      .catch(() => {
+        setTestUnlocked(false);
+      })
+      .finally(() => setTestGateChecked(true));
+  }, [isTestClosed]);
+
+  const handleUnlockTestCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const candidate = testKeyInput.trim();
+    setTestKeyInput(""); // Clear from React state immediately
+    if (!candidate) return;
+    setTestGateBusy(true);
+    setTestGateError("");
+    try {
+      await apiFetch<{ unlocked: boolean }>("/checkout/test-access/", {
+        method: "POST",
+        headers: testCsrf ? { "X-CSRFToken": testCsrf } : undefined,
+        body: JSON.stringify({ access_key: candidate }),
+      });
+      setTestUnlocked(true);
+      toast("Test checkout unlocked for this session");
+    } catch (err) {
+      setTestUnlocked(false);
+      setTestGateError(err instanceof ApiError ? err.message : "Could not unlock test checkout.");
+    } finally {
+      setTestGateBusy(false);
+    }
+  };
+
   const loadRazorpayScript = () =>
     new Promise<boolean>((resolve) => {
       if (typeof window === "undefined") return resolve(false);
@@ -168,6 +218,7 @@ export default function CheckoutPage() {
   // Live server quote on country/shipping/coupon/giftWrap change (PRD 30.6)
   useEffect(() => {
     if (!cart || cart.items.length === 0) return;
+    if (isTestClosed && !testUnlocked) return;
     setQuoteError("");
     setUnsupportedCountry(false);
     apiFetch<QuoteData>("/checkout/quote/", {
@@ -194,7 +245,7 @@ export default function CheckoutPage() {
         }
         setQuoteError(err instanceof ApiError ? err.message : "Could not calculate quote.");
       });
-  }, [cart?.id, cart?.item_count, shipCountry, shippingMethodId, couponCode, isGift, giftWrap]);
+  }, [cart?.id, cart?.item_count, shipCountry, shippingMethodId, couponCode, isGift, giftWrap, isTestClosed, testUnlocked]);
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -288,6 +339,52 @@ export default function CheckoutPage() {
         <h1 className="font-serif text-4xl text-forest">Your bag is empty</h1>
         <p className="mt-3 text-sm text-muted">Add an item before heading to checkout.</p>
         <Link href="/shop" className="btn-primary mt-8">Browse Essentials</Link>
+      </div>
+    );
+  }
+
+  if (isTestClosed && !testUnlocked) {
+    return (
+      <div className="container-editorial py-20">
+        <div className="mx-auto max-w-md rounded-lg border border-beige bg-white p-8 shadow-sm">
+          <div className="flex items-center gap-2 text-forest">
+            <Lock className="h-5 w-5 text-sage" />
+            <h1 className="font-serif text-3xl font-normal">Test Mode Checkout</h1>
+          </div>
+          <p className="mt-3 text-sm text-muted">
+            Mridu Sut is currently closed to real orders while payments are in test mode. Authorized testers may unlock checkout for this browser session.
+          </p>
+          {!testGateChecked ? (
+            <p className="mt-6 text-xs text-muted">Checking session...</p>
+          ) : (
+            <form onSubmit={handleUnlockTestCheckout} className="mt-6 space-y-4">
+              <div>
+                <label htmlFor="test-access-key" className="block text-xs font-medium text-ink">
+                  Test Access Key
+                </label>
+                <input
+                  id="test-access-key"
+                  type="password"
+                  autoComplete="off"
+                  value={testKeyInput}
+                  onChange={(e) => setTestKeyInput(e.target.value)}
+                  placeholder="Enter tester access key"
+                  className="input-base mt-1"
+                  required
+                />
+              </div>
+              {testGateError && <p className="text-xs text-rose-700">{testGateError}</p>}
+              <button type="submit" disabled={testGateBusy} className="btn-primary w-full justify-center">
+                {testGateBusy ? "Verifying..." : "Unlock Test Checkout"}
+              </button>
+            </form>
+          )}
+          <div className="mt-6 border-t border-beige pt-4 text-center">
+            <Link href="/shop" className="text-xs text-sage underline-offset-4 hover:underline">
+              Continue browsing catalog
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }

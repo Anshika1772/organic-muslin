@@ -49,8 +49,10 @@ from apps.commerce.services import (
     process_payment_webhook,
     serialize_cart_state,
     set_cart_item,
+    sign_test_access_cookie,
     transition_order_status,
     validate_coupon,
+    verify_test_access_cookie,
 )
 from apps.core.adapters.payments import (
     verify_razorpay_checkout_signature,
@@ -877,10 +879,137 @@ def cart_coupon(request):
 
 # ==================== CHECKOUT & ORDERS (API-17..22) ====================
 
+def _is_trusted_browser_origin(request) -> bool:
+    from urllib.parse import urlparse
+
+    allowed_origins = set(getattr(settings, "CORS_ALLOWED_ORIGINS", []) or []) | set(
+        getattr(settings, "CSRF_TRUSTED_ORIGINS", []) or []
+    )
+    allowed_hosts = {urlparse(o).netloc.lower() for o in allowed_origins if o}
+    allowed_hosts.add(request.get_host().lower())
+
+    origin = (request.META.get("HTTP_ORIGIN") or "").strip()
+    if origin:
+        return origin.rstrip("/") in {o.rstrip("/") for o in allowed_origins} or urlparse(origin).netloc.lower() in allowed_hosts
+    referer = (request.META.get("HTTP_REFERER") or "").strip()
+    if referer:
+        return urlparse(referer).netloc.lower() in allowed_hosts
+    return True
+
+
+def _client_ip_hash(request) -> str:
+    import hashlib
+
+    xff = (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0].strip()
+    raw_ip = xff or (request.META.get("REMOTE_ADDR") or "unknown")
+    return hashlib.sha256(raw_ip.encode("utf-8")).hexdigest()[:16]
+
+
+@api_view(["GET", "POST", "DELETE"])
+def checkout_test_access(request):
+    """
+    Browser unlock endpoint for STORE_MODE=test_closed.
+    - GET issues a double-submit CSRF cookie & reports unlock status (never exposes the key).
+    - POST verifies same-origin + CSRF token + rate limit + constant-time key check,
+      then sets an HttpOnly signed cookie bound to the current TEST_CHECKOUT_ACCESS_KEY.
+    - Never logs the submitted or configured key.
+    """
+    import hmac
+    import secrets
+    from django.core.cache import cache
+
+    cookie_name = settings.TEST_ACCESS_COOKIE_NAME
+    csrf_cookie_name = settings.TEST_ACCESS_CSRF_COOKIE_NAME
+    ttl = settings.TEST_ACCESS_COOKIE_TTL_SECONDS
+    max_attempts = settings.TEST_ACCESS_MAX_FAILED_ATTEMPTS
+    lockout_s = settings.TEST_ACCESS_LOCKOUT_SECONDS
+
+    if request.method == "GET":
+        csrf_tok = request.COOKIES.get(csrf_cookie_name) or secrets.token_urlsafe(32)
+        unlocked = verify_test_access_cookie(request.COOKIES.get(cookie_name, ""))
+        resp = Response(
+            {
+                "store_mode": settings.STORE_MODE,
+                "unlocked": unlocked,
+                "csrf_token": csrf_tok,
+            }
+        )
+        resp.set_cookie(
+            csrf_cookie_name,
+            csrf_tok,
+            max_age=ttl,
+            httponly=False,
+            secure=settings.COOKIE_SECURE,
+            samesite="Lax",
+            path="/",
+        )
+        return resp
+
+    if request.method == "DELETE":
+        if not _is_trusted_browser_origin(request):
+            raise PRDAPIException("PERMISSION_DENIED", "Cross-origin request rejected.", 403)
+        csrf_cookie = (request.COOKIES.get(csrf_cookie_name) or "").strip()
+        csrf_header = (request.META.get("HTTP_X_CSRFTOKEN") or "").strip()
+        if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_header, csrf_cookie):
+            raise PRDAPIException("PERMISSION_DENIED", "Invalid or missing CSRF token.", 403)
+        resp = Response({"unlocked": False})
+        resp.delete_cookie(cookie_name, path="/")
+        return resp
+
+    if not _is_trusted_browser_origin(request):
+        raise PRDAPIException("PERMISSION_DENIED", "Cross-origin request rejected.", 403)
+
+    csrf_cookie = (request.COOKIES.get(csrf_cookie_name) or "").strip()
+    csrf_header = (request.META.get("HTTP_X_CSRFTOKEN") or "").strip()
+    if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_header, csrf_cookie):
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid or missing CSRF token.", 403)
+
+    rate_key = f"test_access_fail:{_client_ip_hash(request)}"
+    fails = int(cache.get(rate_key, 0) or 0)
+    if fails >= max_attempts:
+        resp = Response(
+            {"error": {"code": "RATE_LIMITED", "message": "Too many failed attempts. Try again later.", "fields": {}}},
+            status=429,
+        )
+        resp["Retry-After"] = str(lockout_s)
+        return resp
+
+    configured_key = (getattr(settings, "TEST_CHECKOUT_ACCESS_KEY", "") or "").strip()
+    if not configured_key:
+        raise PRDAPIException("CHECKOUT_CLOSED", "Store is currently closed to real orders (test mode).", 503)
+
+    submitted_key = str(request.data.get("access_key") or "").strip()
+    if not submitted_key or not hmac.compare_digest(submitted_key, configured_key):
+        cache.set(rate_key, fails + 1, timeout=lockout_s)
+        if fails + 1 >= max_attempts:
+            resp = Response(
+                {"error": {"code": "RATE_LIMITED", "message": "Too many failed attempts. Try again later.", "fields": {}}},
+                status=429,
+            )
+            resp["Retry-After"] = str(lockout_s)
+            return resp
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid test access key.", 403)
+
+    cache.delete(rate_key)
+    signed_val = sign_test_access_cookie(configured_key)
+    resp = Response({"unlocked": True, "expires_in": ttl}, status=200)
+    resp.set_cookie(
+        cookie_name,
+        signed_val,
+        max_age=ttl,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite="Lax",
+        path="/",
+    )
+    return resp
+
+
 @api_view(["POST"])
 def checkout_quote(request):
     test_key = request.META.get("HTTP_X_TEST_CHECKOUT_KEY", "")
-    ensure_checkout_enabled(test_key)
+    test_cookie = request.COOKIES.get(settings.TEST_ACCESS_COOKIE_NAME, "")
+    ensure_checkout_enabled(test_key, test_cookie)
     cart, new_key = get_or_create_cart(request)
     addr = request.data.get("shipping_address") or {}
     country_code = addr.get("country") or request.data.get("country") or "IN"
@@ -893,6 +1022,7 @@ def checkout_quote(request):
         customer=request.customer,
         email=request.data.get("email", ""),
         test_checkout_key=test_key,
+        test_access_cookie=test_cookie,
     )
     resp = Response(data)
     _set_cart_cookie(resp, new_key)
@@ -902,7 +1032,8 @@ def checkout_quote(request):
 @api_view(["POST"])
 def checkout_create_order(request):
     test_key = request.META.get("HTTP_X_TEST_CHECKOUT_KEY", "")
-    ensure_checkout_enabled(test_key)
+    test_cookie = request.COOKIES.get(settings.TEST_ACCESS_COOKIE_NAME, "")
+    ensure_checkout_enabled(test_key, test_cookie)
     idem_key = request.META.get("HTTP_IDEMPOTENCY_KEY", "").strip()
     cart, new_key = get_or_create_cart(request)
     data = request.data
@@ -921,6 +1052,7 @@ def checkout_create_order(request):
         customer=request.customer,
         return_url=data.get("return_url", ""),
         test_checkout_key=test_key,
+        test_access_cookie=test_cookie,
     )
     resp = Response(result, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
     _set_cart_cookie(resp, new_key)

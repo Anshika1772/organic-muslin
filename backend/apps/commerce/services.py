@@ -11,6 +11,7 @@ import hmac
 import json
 import uuid
 from django.conf import settings
+from django.core import signing
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -355,12 +356,49 @@ def set_cart_item(cart: Cart, variant_id: str, quantity: int) -> dict:
 
 # ---------- Checkout Quote & Order Creation ----------
 
-def ensure_checkout_enabled(test_checkout_key: str | None = None) -> None:
+TEST_ACCESS_SIGNING_SALT = "mridu-sut-test-access-v1"
+
+
+def _derive_test_access_signing_key(configured_key: str) -> str:
+    return hashlib.sha256(configured_key.encode("utf-8")).hexdigest()
+
+
+def sign_test_access_cookie(configured_key: str) -> str:
+    """Sign a short-lived test-access cookie bound to the current TEST_CHECKOUT_ACCESS_KEY."""
+    signer = signing.TimestampSigner(
+        key=_derive_test_access_signing_key(configured_key),
+        salt=TEST_ACCESS_SIGNING_SALT,
+    )
+    return signer.sign("granted")
+
+
+def verify_test_access_cookie(cookie_val: str | None, configured_key: str | None = None, max_age: int | None = None) -> bool:
+    """Verify signature, TTL, and binding to the current TEST_CHECKOUT_ACCESS_KEY (rotation invalidates old cookies)."""
+    key = (configured_key if configured_key is not None else getattr(settings, "TEST_CHECKOUT_ACCESS_KEY", "")).strip()
+    raw = (cookie_val or "").strip()
+    if not key or not raw:
+        return False
+    ttl = int(max_age if max_age is not None else getattr(settings, "TEST_ACCESS_COOKIE_TTL_SECONDS", 7200))
+    signer = signing.TimestampSigner(
+        key=_derive_test_access_signing_key(key),
+        salt=TEST_ACCESS_SIGNING_SALT,
+    )
+    try:
+        unsigned = signer.unsign(raw, max_age=ttl)
+    except (signing.SignatureExpired, signing.BadSignature):
+        return False
+    return hmac.compare_digest(unsigned, "granted")
+
+
+def ensure_checkout_enabled(
+    test_checkout_key: str | None = None,
+    test_access_cookie: str | None = None,
+) -> None:
     """
     Enforce backend checkout gates:
     1. Production + sandbox provider -> 503 CHECKOUT_UNAVAILABLE (preview mode).
     2. STORE_MODE=test_closed (or missing/invalid in production) -> fail-closed 503 CHECKOUT_CLOSED
-       unless caller presents a valid X-Test-Checkout-Key matching TEST_CHECKOUT_ACCESS_KEY.
+       unless caller presents a valid X-Test-Checkout-Key header OR valid signed omd_test_access cookie.
     """
     is_prod = bool(getattr(settings, "IS_PRODUCTION", False)) or (
         str(getattr(settings, "DJANGO_ENV", "development")).lower() == "production"
@@ -382,7 +420,9 @@ def ensure_checkout_enabled(test_checkout_key: str | None = None) -> None:
     if store_mode == "test_closed":
         configured_key = str(getattr(settings, "TEST_CHECKOUT_ACCESS_KEY", "") or "").strip()
         provided_key = str(test_checkout_key or "").strip()
-        if not configured_key or not provided_key or not hmac.compare_digest(provided_key, configured_key):
+        header_ok = bool(configured_key and provided_key and hmac.compare_digest(provided_key, configured_key))
+        cookie_ok = verify_test_access_cookie(test_access_cookie, configured_key=configured_key)
+        if not header_ok and not cookie_ok:
             raise PRDAPIException(
                 "CHECKOUT_CLOSED",
                 "Store is currently closed to real orders (test mode).",
@@ -399,9 +439,10 @@ def build_checkout_quote(
     customer=None,
     email: str = "",
     test_checkout_key: str | None = None,
+    test_access_cookie: str | None = None,
 ) -> dict:
     """PRD 36.7: Server-calculated quote valid for 15 minutes."""
-    ensure_checkout_enabled(test_checkout_key)
+    ensure_checkout_enabled(test_checkout_key, test_access_cookie)
     cc = (country_code or "").strip().upper()
     country = Country.objects.filter(code=cc, active=True).first()
     if not country:
@@ -564,6 +605,7 @@ def create_order_from_checkout(
     customer=None,
     return_url: str = "",
     test_checkout_key: str | None = None,
+    test_access_cookie: str | None = None,
 ) -> tuple[dict, bool]:
     """
     PRD 36.8: Single atomic DB transaction:
@@ -573,7 +615,7 @@ def create_order_from_checkout(
     - Creates Order, OrderItems (snapshots), OrderEvent, Payment intent (Sandbox/adapter)
     Returns (response_dict, created_bool)
     """
-    ensure_checkout_enabled(test_checkout_key)
+    ensure_checkout_enabled(test_checkout_key, test_access_cookie)
     if not idempotency_key or len(idempotency_key) > 64:
         raise PRDAPIException("VALIDATION_ERROR", "Idempotency-Key header is required.", 400, {"idempotency_key": "Required."})
 
@@ -656,6 +698,7 @@ def create_order_from_checkout(
             customer=customer,
             email=clean_email,
             test_checkout_key=test_checkout_key,
+            test_access_cookie=test_access_cookie,
         )
 
         # If client supplied an older quote_id whose total differs, notify PRICE_CHANGED (BR-P05, 36.7)

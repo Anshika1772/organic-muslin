@@ -328,6 +328,11 @@ if _raw_store_mode in ("open", "test_closed"):
 else:
     STORE_MODE = "test_closed" if IS_PRODUCTION else "open"
 TEST_CHECKOUT_ACCESS_KEY = os.getenv("TEST_CHECKOUT_ACCESS_KEY", "")
+TEST_ACCESS_COOKIE_NAME = "omd_test_access"
+TEST_ACCESS_CSRF_COOKIE_NAME = "omd_test_csrf"
+TEST_ACCESS_COOKIE_TTL_SECONDS = int(os.getenv("TEST_ACCESS_COOKIE_TTL_SECONDS", 7200))  # 2 hours
+TEST_ACCESS_MAX_FAILED_ATTEMPTS = int(os.getenv("TEST_ACCESS_MAX_FAILED_ATTEMPTS", 5))
+TEST_ACCESS_LOCKOUT_SECONDS = int(os.getenv("TEST_ACCESS_LOCKOUT_SECONDS", 900))  # 15 minutes
 
 # ---------- Business Defaults (All PROPOSED & configurable in Admin Settings) ----------
 DEFAULT_RESERVATION_MINUTES = 15  # BR-S02

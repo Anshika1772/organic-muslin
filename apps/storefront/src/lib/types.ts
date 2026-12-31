@@ -160,6 +160,7 @@ export interface StoreConfig {
   tagline: string;
   base_currency: string;
   payment_mode: string;
+  store_mode?: string;
   gift_wrap_price_minor: number;
   countries: CountryConfig[];
   announcement: { text: string; link: string; active: boolean } | null;

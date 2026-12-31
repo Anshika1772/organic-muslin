@@ -34,6 +34,7 @@ urlpatterns = [
     path("cart/items/<uuid:variant_id>/", views.cart_item_delete, name="cart-item-delete"),
     path("cart/coupon/", views.cart_coupon, name="cart-coupon"),
     # Checkout & Orders (API-17..22)
+    path("checkout/test-access/", views.checkout_test_access, name="checkout-test-access"),
     path("checkout/quote/", views.checkout_quote, name="checkout-quote"),
     path("checkout/orders/", views.checkout_create_order, name="checkout-orders"),
     path("checkout/orders/<str:order_number>/sandbox-pay/", views.sandbox_confirm_payment, name="sandbox-pay"),

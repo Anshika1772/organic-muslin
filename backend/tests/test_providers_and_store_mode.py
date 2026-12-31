@@ -265,3 +265,165 @@ def test_store_mode_test_closed_allows_authorized_tester_only(closed_store_setup
     assert r_o.status_code == 201
     assert r_o.json()["payment"]["provider"] == "razorpay"
     mock_adapter.create_intent.assert_called_once()
+
+
+# ---------- Browser Test-Access Cookie Gate Security Tests ----------
+
+def test_browser_test_access_csrf_origin_missing_config_and_rate_limit(closed_store_setup, settings, caplog):
+    from django.core.cache import cache
+
+    cache.clear()
+    c = closed_store_setup["client"]
+    ck = closed_store_setup["cart_key"]
+
+    settings.DJANGO_ENV = "production"
+    settings.IS_PRODUCTION = True
+    settings.DEMO_MODE = False
+    settings.PAYMENT_PROVIDER = "razorpay"
+    settings.STORE_MODE = "test_closed"
+    settings.TEST_CHECKOUT_ACCESS_KEY = "super-secret-browser-key-999"
+    settings.TEST_ACCESS_MAX_FAILED_ATTEMPTS = 5
+    settings.TEST_ACCESS_LOCKOUT_SECONDS = 900
+
+    # 1. Missing CSRF cookie/header -> 403
+    r_no_csrf = _json_post(c, "/api/v1/checkout/test-access/", {"access_key": "super-secret-browser-key-999"})
+    assert r_no_csrf.status_code == 403
+    assert "omd_test_access" not in r_no_csrf.cookies
+
+    # 2. Fetch CSRF token via GET (never leaks key)
+    r_get = c.get("/api/v1/checkout/test-access/")
+    assert r_get.status_code == 200
+    assert r_get.json()["unlocked"] is False
+    csrf_tok = r_get.json()["csrf_token"]
+    assert "super-secret-browser-key-999" not in json.dumps(r_get.json())
+
+    # 3. Cross-origin POST rejected even with valid CSRF token
+    r_xo = _json_post(
+        c,
+        "/api/v1/checkout/test-access/",
+        {"access_key": "super-secret-browser-key-999"},
+        headers={"HTTP_X_CSRFTOKEN": csrf_tok, "HTTP_ORIGIN": "https://evil.example.invalid"},
+    )
+    assert r_xo.status_code == 403
+
+    # 4. Missing TEST_CHECKOUT_ACCESS_KEY config stays closed (503)
+    settings.TEST_CHECKOUT_ACCESS_KEY = ""
+    r_nocfg = _json_post(
+        c,
+        "/api/v1/checkout/test-access/",
+        {"access_key": "anything"},
+        headers={"HTTP_X_CSRFTOKEN": csrf_tok},
+    )
+    assert r_nocfg.status_code == 503
+    assert r_nocfg.json()["error"]["code"] == "CHECKOUT_CLOSED"
+
+    # 5. Wrong key -> 403 (first 4), then 429 on 5th failed attempt; key NEVER logged
+    settings.TEST_CHECKOUT_ACCESS_KEY = "super-secret-browser-key-999"
+    caplog.clear()
+    wrong_attempt = "my-typed-secret-attempt-777"
+    for idx in range(5):
+        r_bad = _json_post(
+            c,
+            "/api/v1/checkout/test-access/",
+            {"access_key": wrong_attempt},
+            headers={"HTTP_X_CSRFTOKEN": csrf_tok, "HTTP_X_FORWARDED_FOR": "203.0.113.42"},
+        )
+        assert "omd_test_access" not in r_bad.cookies
+        if idx < 4:
+            assert r_bad.status_code == 403
+        else:
+            assert r_bad.status_code == 429
+            assert r_bad.get("Retry-After") == "900"
+
+    # Even the CORRECT key is rate-limited during lockout window
+    r_locked = _json_post(
+        c,
+        "/api/v1/checkout/test-access/",
+        {"access_key": "super-secret-browser-key-999"},
+        headers={"HTTP_X_CSRFTOKEN": csrf_tok, "HTTP_X_FORWARDED_FOR": "203.0.113.42"},
+    )
+    assert r_locked.status_code == 429
+    assert wrong_attempt not in caplog.text
+    assert "super-secret-browser-key-999" not in caplog.text
+
+    # Checkout remains closed
+    r_q = _json_post(c, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck})
+    assert r_q.status_code == 503
+    assert r_q.json()["error"]["code"] == "CHECKOUT_CLOSED"
+
+
+def test_browser_test_access_cookie_unlocks_and_invalidates_on_tamper_expiry_rotation(closed_store_setup, settings, monkeypatch):
+    import time
+    from django.core.cache import cache
+
+    cache.clear()
+    c = closed_store_setup["client"]
+    ck = closed_store_setup["cart_key"]
+
+    settings.DJANGO_ENV = "production"
+    settings.IS_PRODUCTION = True
+    settings.DEMO_MODE = False
+    settings.PAYMENT_PROVIDER = "razorpay"
+    settings.STORE_MODE = "test_closed"
+    settings.TEST_CHECKOUT_ACCESS_KEY = "initial-key-abc-123"
+    settings.TEST_ACCESS_COOKIE_TTL_SECONDS = 7200
+
+    mock_adapter = MagicMock()
+    mock_adapter.create_intent.return_value = pay_mod.PaymentIntentResult(
+        provider="razorpay",
+        provider_ref="order_test_cookie_ok",
+        client_secret="",
+        redirect_url="",
+        mode="test",
+        key_id="rzp_test_dummy_key_id",
+    )
+    monkeypatch.setattr("apps.commerce.services.get_payment_provider", lambda: mock_adapter)
+
+    # Unlock via POST with CSRF token
+    csrf_tok = c.get("/api/v1/checkout/test-access/").json()["csrf_token"]
+    r_ok = _json_post(
+        c,
+        "/api/v1/checkout/test-access/",
+        {"access_key": "initial-key-abc-123"},
+        headers={"HTTP_X_CSRFTOKEN": csrf_tok, "HTTP_X_FORWARDED_FOR": "203.0.113.55"},
+    )
+    assert r_ok.status_code == 200
+    cookie = r_ok.cookies["omd_test_access"]
+    assert cookie["httponly"] is True
+    assert cookie["samesite"] == "Lax"
+
+    # Cookie alone unlocks quote & order creation (no X-Test-Checkout-Key header needed)
+    r_q = _json_post(c, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck})
+    assert r_q.status_code == 200
+    r_o = _json_post(
+        c,
+        "/api/v1/checkout/orders/",
+        {
+            "quote_id": r_q.json()["quote_id"],
+            "email": "cookie-tester@example.com",
+            "phone": "+919876543210",
+            "shipping_address": {"recipient_name": "Cookie Tester", "line1": "1 St", "city": "Delhi", "postal_code": "110001", "country": "IN"},
+        },
+        headers={"HTTP_X_CART_KEY": ck, "HTTP_IDEMPOTENCY_KEY": str(uuid.uuid4())},
+    )
+    assert r_o.status_code == 201
+    saved_cookie_val = cookie.value
+
+    # Tampered cookie rejected (stays closed)
+    c_bad = Client()
+    c_bad.cookies["omd_test_access"] = saved_cookie_val + "tamper"
+    assert _json_post(c_bad, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck}).status_code == 503
+
+    # Expired cookie rejected (> 7200s)
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + 7205)
+    c_exp = Client()
+    c_exp.cookies["omd_test_access"] = saved_cookie_val
+    assert _json_post(c_exp, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck}).status_code == 503
+    monkeypatch.setattr(time, "time", real_time)
+
+    # Rotating TEST_CHECKOUT_ACCESS_KEY immediately invalidates old valid cookie
+    settings.TEST_CHECKOUT_ACCESS_KEY = "rotated-key-xyz-999"
+    c_rot = Client()
+    c_rot.cookies["omd_test_access"] = saved_cookie_val
+    assert _json_post(c_rot, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck}).status_code == 503
