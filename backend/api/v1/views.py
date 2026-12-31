@@ -42,6 +42,7 @@ from apps.commerce.services import (
     build_checkout_quote,
     create_order_from_checkout,
     create_return_request,
+    ensure_checkout_enabled,
     get_or_create_cart,
     get_variant_price_for_country,
     merge_guest_cart_into_customer,
@@ -877,6 +878,7 @@ def cart_coupon(request):
 
 @api_view(["POST"])
 def checkout_quote(request):
+    ensure_checkout_enabled()
     cart, new_key = get_or_create_cart(request)
     addr = request.data.get("shipping_address") or {}
     country_code = addr.get("country") or request.data.get("country") or "IN"
@@ -896,6 +898,7 @@ def checkout_quote(request):
 
 @api_view(["POST"])
 def checkout_create_order(request):
+    ensure_checkout_enabled()
     idem_key = request.META.get("HTTP_IDEMPOTENCY_KEY", "").strip()
     cart, new_key = get_or_create_cart(request)
     data = request.data

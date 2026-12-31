@@ -354,6 +354,20 @@ def set_cart_item(cart: Cart, variant_id: str, quantity: int) -> dict:
 
 # ---------- Checkout Quote & Order Creation ----------
 
+def ensure_checkout_enabled() -> None:
+    """Block transactional checkout (quotes, orders, stock reservations, intents) in production sandbox preview mode."""
+    is_prod = bool(getattr(settings, "IS_PRODUCTION", False)) or (
+        str(getattr(settings, "DJANGO_ENV", "development")).lower() == "production"
+    )
+    provider = str(getattr(settings, "PAYMENT_PROVIDER", "sandbox")).lower()
+    if is_prod and provider == "sandbox":
+        raise PRDAPIException(
+            "CHECKOUT_UNAVAILABLE",
+            "Transactional checkout is unavailable in preview mode.",
+            503,
+        )
+
+
 def build_checkout_quote(
     cart: Cart,
     country_code: str,
@@ -364,6 +378,7 @@ def build_checkout_quote(
     email: str = "",
 ) -> dict:
     """PRD 36.7: Server-calculated quote valid for 15 minutes."""
+    ensure_checkout_enabled()
     cc = (country_code or "").strip().upper()
     country = Country.objects.filter(code=cc, active=True).first()
     if not country:
@@ -534,6 +549,7 @@ def create_order_from_checkout(
     - Creates Order, OrderItems (snapshots), OrderEvent, Payment intent (Sandbox/adapter)
     Returns (response_dict, created_bool)
     """
+    ensure_checkout_enabled()
     if not idempotency_key or len(idempotency_key) > 64:
         raise PRDAPIException("VALIDATION_ERROR", "Idempotency-Key header is required.", 400, {"idempotency_key": "Required."})
 

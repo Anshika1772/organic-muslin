@@ -86,35 +86,68 @@ TEMPLATES = [
 ]
 
 # ---------- Database (PostgreSQL primary; SQLite ONLY for local dev/CI fallback) ----------
-USE_SQLITE = os.getenv("USE_SQLITE", "true").lower() in ("1", "true", "yes")
-DATABASE_URL = os.getenv("DATABASE_URL", "")
+def build_database_config(*, is_production: bool, use_sqlite: bool, database_url: str, base_dir: Path) -> dict:
+    """Build Django DATABASES config; production strictly requires a valid PostgreSQL DATABASE_URL."""
+    from django.core.exceptions import ImproperlyConfigured
 
-if not USE_SQLITE and DATABASE_URL:
-    parsed = urlparse(DATABASE_URL)
+    raw_url = (database_url or "").strip()
+    if is_production:
+        if use_sqlite:
+            raise ImproperlyConfigured("USE_SQLITE must be false in production; configure PostgreSQL DATABASE_URL.")
+        if not raw_url:
+            raise ImproperlyConfigured("DATABASE_URL is required in production and must use PostgreSQL.")
+        parsed = urlparse(raw_url)
+        if parsed.scheme not in ("postgres", "postgresql"):
+            raise ImproperlyConfigured(
+                f"Unsupported DATABASE_URL scheme '{parsed.scheme or 'missing'}' in production; use postgres:// or postgresql://."
+            )
+        db_name = unquote(parsed.path.lstrip("/"))
+        if not parsed.hostname or not db_name:
+            raise ImproperlyConfigured("DATABASE_URL in production must include a hostname and database name.")
+    elif use_sqlite or not raw_url:
+        return {
+            "default": {
+                "ENGINE": "django.db.backends.sqlite3",
+                "NAME": base_dir / "db.sqlite3",
+                "OPTIONS": {"timeout": 30},
+            }
+        }
+    else:
+        parsed = urlparse(raw_url)
+        if parsed.scheme not in ("postgres", "postgresql"):
+            raise ImproperlyConfigured(
+                f"Unsupported DATABASE_URL scheme '{parsed.scheme or 'missing'}'; use postgres:// or postgresql://."
+            )
+        db_name = unquote(parsed.path.lstrip("/"))
+        if not parsed.hostname or not db_name:
+            raise ImproperlyConfigured("DATABASE_URL must include a hostname and database name.")
+
     db_options = {"connect_timeout": 10}
     sslmode = parse_qs(parsed.query).get("sslmode", [None])[0]
     if sslmode:
         db_options["sslmode"] = sslmode
-    DATABASES = {
+    return {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": unquote(parsed.path.lstrip("/")) or "omd_db",
+            "NAME": db_name,
             "USER": unquote(parsed.username) if parsed.username else "omd_user",
             "PASSWORD": unquote(parsed.password) if parsed.password else "",
-            "HOST": parsed.hostname or "localhost",
+            "HOST": parsed.hostname,
             "PORT": str(parsed.port or 5432),
             "CONN_MAX_AGE": 60,
             "OPTIONS": db_options,
         }
     }
-else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-            "OPTIONS": {"timeout": 30},
-        }
-    }
+
+
+USE_SQLITE = os.getenv("USE_SQLITE", "true").lower() in ("1", "true", "yes")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+DATABASES = build_database_config(
+    is_production=IS_PRODUCTION,
+    use_sqlite=USE_SQLITE,
+    database_url=DATABASE_URL,
+    base_dir=BASE_DIR,
+)
 
 # ---------- Caching (Redis when available; LocMem fallback in dev/test) ----------
 REDIS_URL = os.getenv("REDIS_URL", "")
