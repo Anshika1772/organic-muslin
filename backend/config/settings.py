@@ -333,6 +333,10 @@ TEST_ACCESS_CSRF_COOKIE_NAME = "omd_test_csrf"
 TEST_ACCESS_COOKIE_TTL_SECONDS = int(os.getenv("TEST_ACCESS_COOKIE_TTL_SECONDS", 7200))  # 2 hours
 TEST_ACCESS_MAX_FAILED_ATTEMPTS = int(os.getenv("TEST_ACCESS_MAX_FAILED_ATTEMPTS", 5))
 TEST_ACCESS_LOCKOUT_SECONDS = int(os.getenv("TEST_ACCESS_LOCKOUT_SECONDS", 900))  # 15 minutes
+# Number of trusted reverse proxies appending to X-Forwarded-For (Render = 1)
+TRUSTED_PROXY_COUNT = max(1, int(os.getenv("TRUSTED_PROXY_COUNT", 1)))
+# Optional shared HMAC secret between Vercel proxy and Render backend to verify edge client IP
+PROXY_SHARED_SECRET = os.getenv("PROXY_SHARED_SECRET", "")
 
 # ---------- Business Defaults (All PROPOSED & configurable in Admin Settings) ----------
 DEFAULT_RESERVATION_MINUTES = 15  # BR-S02
@@ -362,6 +366,8 @@ if IS_PRODUCTION:
         raise ImproperlyConfigured("Set a strong unique DJANGO_SECRET_KEY (min 50 chars) in production.")
     if USE_SQLITE:
         raise ImproperlyConfigured("USE_SQLITE must be false in production; configure PostgreSQL DATABASE_URL.")
+    if not REDIS_URL:
+        raise ImproperlyConfigured("REDIS_URL is required in production so rate limits and cache are shared across workers.")
     if not COOKIE_SECURE:
         raise ImproperlyConfigured("COOKIE_SECURE must be true in production (HTTPS required).")
     if not MFA_ENCRYPTION_KEY:

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,6 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     "x-csrftoken",
     "x-webhook-signature",
     "x-webhook-timestamp",
-    "x-forwarded-for",
     "origin",
     "referer",
     "user-agent",
@@ -39,6 +39,24 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   for (const name of forwardHeaders) {
     const val = request.headers.get(name);
     if (val) headers.set(name, val);
+  }
+
+  // Extract authentic client IP set by Vercel's edge (never trust spoofed leftmost X-Forwarded-For)
+  const vercelIp = (request.headers.get("x-vercel-forwarded-for") || "").split(",")[0].trim();
+  const realIp = (request.headers.get("x-real-ip") || "").trim();
+  const xffParts = (request.headers.get("x-forwarded-for") || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const clientIp = vercelIp || realIp || (xffParts.length ? xffParts[xffParts.length - 1] : "");
+  if (clientIp) {
+    headers.set("x-forwarded-for", clientIp);
+    const proxySecret = process.env.PROXY_SHARED_SECRET || "";
+    if (proxySecret) {
+      const sig = crypto.createHmac("sha256", proxySecret).update(clientIp).digest("hex");
+      headers.set("x-proxy-client-ip", clientIp);
+      headers.set("x-proxy-ip-sig", sig);
+    }
   }
 
   const method = request.method;

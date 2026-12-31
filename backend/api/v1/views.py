@@ -898,10 +898,30 @@ def _is_trusted_browser_origin(request) -> bool:
 
 
 def _client_ip_hash(request) -> str:
+    """
+    Resolve an unspoofable client IP hash for rate limiting:
+    1. If PROXY_SHARED_SECRET is configured and Vercel's HMAC-signed X-Proxy-Client-IP verifies,
+       use it (prevents one tester behind Vercel's shared egress IP from locking out all testers).
+    2. Otherwise, read from the RIGHT side of X-Forwarded-For using TRUSTED_PROXY_COUNT
+       (never the attacker-controlled leftmost entry). Fall back to REMOTE_ADDR.
+    """
     import hashlib
+    import hmac
 
-    xff = (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",")[0].strip()
-    raw_ip = xff or (request.META.get("REMOTE_ADDR") or "unknown")
+    proxy_secret = (getattr(settings, "PROXY_SHARED_SECRET", "") or "").strip()
+    signed_ip = (request.META.get("HTTP_X_PROXY_CLIENT_IP") or "").strip()
+    signed_sig = (request.META.get("HTTP_X_PROXY_IP_SIG") or "").strip()
+    if proxy_secret and signed_ip and signed_sig:
+        expected = hmac.new(proxy_secret.encode("utf-8"), signed_ip.encode("utf-8"), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(expected, signed_sig):
+            return hashlib.sha256(signed_ip.encode("utf-8")).hexdigest()[:16]
+
+    trusted_hops = max(1, int(getattr(settings, "TRUSTED_PROXY_COUNT", 1)))
+    xff_parts = [p.strip() for p in (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",") if p.strip()]
+    if len(xff_parts) >= trusted_hops:
+        raw_ip = xff_parts[-trusted_hops]
+    else:
+        raw_ip = (request.META.get("REMOTE_ADDR") or "unknown").strip()
     return hashlib.sha256(raw_ip.encode("utf-8")).hexdigest()[:16]
 
 
@@ -980,8 +1000,15 @@ def checkout_test_access(request):
 
     submitted_key = str(request.data.get("access_key") or "").strip()
     if not submitted_key or not hmac.compare_digest(submitted_key, configured_key):
-        cache.set(rate_key, fails + 1, timeout=lockout_s)
-        if fails + 1 >= max_attempts:
+        if cache.add(rate_key, 1, timeout=lockout_s):
+            new_fails = 1
+        else:
+            try:
+                new_fails = int(cache.incr(rate_key))
+            except ValueError:
+                cache.set(rate_key, 1, timeout=lockout_s)
+                new_fails = 1
+        if new_fails >= max_attempts:
             resp = Response(
                 {"error": {"code": "RATE_LIMITED", "message": "Too many failed attempts. Try again later.", "fields": {}}},
                 status=429,

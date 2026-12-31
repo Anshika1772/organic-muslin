@@ -427,3 +427,84 @@ def test_browser_test_access_cookie_unlocks_and_invalidates_on_tamper_expiry_rot
     c_rot = Client()
     c_rot.cookies["omd_test_access"] = saved_cookie_val
     assert _json_post(c_rot, "/api/v1/checkout/quote/", {"country": "IN"}, headers={"HTTP_X_CART_KEY": ck}).status_code == 503
+
+
+def test_rate_limit_ignores_spoofed_xff_and_isolates_vercel_proxy_testers(closed_store_setup, settings):
+    import hashlib
+    import hmac
+    from django.core.cache import cache
+
+    cache.clear()
+    c = closed_store_setup["client"]
+    settings.DJANGO_ENV = "production"
+    settings.IS_PRODUCTION = True
+    settings.DEMO_MODE = False
+    settings.PAYMENT_PROVIDER = "razorpay"
+    settings.STORE_MODE = "test_closed"
+    settings.TEST_CHECKOUT_ACCESS_KEY = "real-tester-key-555"
+    settings.TEST_ACCESS_MAX_FAILED_ATTEMPTS = 5
+    settings.TEST_ACCESS_LOCKOUT_SECONDS = 900
+    settings.TRUSTED_PROXY_COUNT = 1
+    settings.PROXY_SHARED_SECRET = "proxy-hmac-secret-test-123"
+
+    csrf_tok = c.get("/api/v1/checkout/test-access/").json()["csrf_token"]
+
+    # 1. Spoofing leftmost X-Forwarded-For MUST NOT bypass rate limit (rightmost hop is trusted)
+    for i in range(5):
+        r = _json_post(
+            c,
+            "/api/v1/checkout/test-access/",
+            {"access_key": "wrong"},
+            headers={
+                "HTTP_X_CSRFTOKEN": csrf_tok,
+                "HTTP_X_FORWARDED_FOR": f"10.0.0.{i}, 203.0.113.99",
+            },
+        )
+        assert r.status_code == (403 if i < 4 else 429)
+
+    # 2. Forged X-Proxy-Client-IP with invalid HMAC falls back to rightmost XFF (still locked!)
+    r_forged = _json_post(
+        c,
+        "/api/v1/checkout/test-access/",
+        {"access_key": "real-tester-key-555"},
+        headers={
+            "HTTP_X_CSRFTOKEN": csrf_tok,
+            "HTTP_X_FORWARDED_FOR": "203.0.113.99",
+            "HTTP_X_PROXY_CLIENT_IP": "198.51.100.77",
+            "HTTP_X_PROXY_IP_SIG": "forged_bad_sig",
+        },
+    )
+    assert r_forged.status_code == 429
+
+    # 3. Two testers sharing the SAME Vercel egress IP (198.51.100.1) stay isolated via signed edge IP
+    def _sig(ip: str) -> str:
+        return hmac.new(b"proxy-hmac-secret-test-123", ip.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    for i in range(5):
+        r_a = _json_post(
+            c,
+            "/api/v1/checkout/test-access/",
+            {"access_key": "wrong"},
+            headers={
+                "HTTP_X_CSRFTOKEN": csrf_tok,
+                "HTTP_X_FORWARDED_FOR": "198.51.100.1",
+                "HTTP_X_PROXY_CLIENT_IP": "203.0.113.10",
+                "HTTP_X_PROXY_IP_SIG": _sig("203.0.113.10"),
+            },
+        )
+        assert r_a.status_code == (403 if i < 4 else 429)
+
+    # Tester B behind the SAME Vercel egress IP can STILL unlock cleanly!
+    r_b = _json_post(
+        c,
+        "/api/v1/checkout/test-access/",
+        {"access_key": "real-tester-key-555"},
+        headers={
+            "HTTP_X_CSRFTOKEN": csrf_tok,
+            "HTTP_X_FORWARDED_FOR": "198.51.100.1",
+            "HTTP_X_PROXY_CLIENT_IP": "203.0.113.11",
+            "HTTP_X_PROXY_IP_SIG": _sig("203.0.113.11"),
+        },
+    )
+    assert r_b.status_code == 200
+    assert r_b.json()["unlocked"] is True
