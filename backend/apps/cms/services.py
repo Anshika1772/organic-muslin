@@ -15,7 +15,7 @@ TEMPLATES = {
     ),
     "welcome": (
         "Welcome to {brand}",
-        "Hello {name},\n\nThank you for verifying your email with {brand}. Explore our organic muslin essentials and care guides at {store_url}.",
+        "Hello {name},\n\nThank you for verifying your email with {brand} — {tagline}\nExplore our organic muslin essentials and care guides at {store_url}.",
     ),
     "password_reset": (
         "Reset your password — {brand}",
@@ -67,7 +67,13 @@ def get_setting(key: str, default=None):
 
 def dispatch_email_notification(template: str, recipient: str, context: dict, ref_type: str = None, ref_id=None) -> Notification:
     subj_tpl, body_tpl = TEMPLATES.get(template, ("Notification — {brand}", "{message}"))
-    ctx = {"brand": settings.BRAND_NAME, "store_url": settings.FRONTEND_STOREFRONT_URL, "admin_url": settings.FRONTEND_ADMIN_URL, **context}
+    ctx = {
+        "brand": settings.BRAND_NAME,
+        "tagline": getattr(settings, "BRAND_TAGLINE", "Little Moments, Wrapped in Love."),
+        "store_url": settings.FRONTEND_STOREFRONT_URL,
+        "admin_url": settings.FRONTEND_ADMIN_URL,
+        **context,
+    }
     subject = subj_tpl.format(**{k: ctx.get(k, "") for k in _extract_keys(subj_tpl)})
     body = body_tpl.format(**{k: ctx.get(k, "") for k in _extract_keys(body_tpl)})
 

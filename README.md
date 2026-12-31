@@ -1,9 +1,11 @@
-# Organic Muslin D2C E-Commerce Platform
+# Mridu Sut D2C E-Commerce Platform
 
-A complete, modular, production-ready global D2C e-commerce platform for an **Organic Muslin Baby Products** brand, built strictly against `PRD_Organic_Muslin_D2C_Full.pdf` (v1.0 Draft, 83 pages).
+*Little Moments, Wrapped in Love.*
+
+A complete, modular, production-ready global D2C e-commerce platform for **Mridu Sut** (organic muslin baby products), built strictly against `PRD_Organic_Muslin_D2C_Full.pdf` (v1.0 Draft, 83 pages).
 
 > **Evidence & Integrity Notice (PRD Section 1 & 27):**  
-> - Working brand name: **Organic Muslin** (final brand name is TBD).  
+> - Brand name: **Mridu Sut** — *Little Moments, Wrapped in Love.*
 > - All numeric business rules marked `PROPOSED` (15-day return window, 15-min stock hold, ₹1,999 free shipping threshold, 5-attempt lockout, 30-min admin idle timeout, 5 low-stock threshold) are configurable via Admin Settings.  
 > - External providers (Payments, Shipping, Email, WhatsApp, Analytics, Storage) are **TBD** and implemented via clean **adapter interfaces + clearly labelled Sandbox implementations**.  
 > - **Certification Claim Gate (`FR-CAT-03` / `BR-C02`):** Product pages never display GOTS claims unless a linked certificate record is `verified` AND unexpired. Demo seed records are clearly labelled `DEMO SAMPLE RECORD`.

@@ -29,6 +29,7 @@ urlpatterns = [
     path("orders/<uuid:order_id>/pdf/", views.admin_order_pdf, name="admin-order-pdf"),
     # Returns & Refunds (API-36, API-37)
     path("returns/", views.admin_returns, name="admin-returns"),
+    path("returns/photo/", views.admin_return_photo, name="admin-return-photo"),
     path("returns/<uuid:return_id>/", views.admin_return_detail, name="admin-return-detail"),
     path("refunds/", views.admin_refunds, name="admin-refunds"),
     # Customers (API-38)

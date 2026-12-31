@@ -70,12 +70,19 @@ export function Header() {
     router.push(`/search?q=${encodeURIComponent(trimmed)}`);
   };
 
-  const brandName = config?.brand_name || process.env.NEXT_PUBLIC_BRAND_NAME || "Organic Muslin";
-  const activeCountries = config?.countries?.filter((c) => c.active) || [
-    { code: "IN", name: "India", currency: "INR" },
-    { code: "US", name: "United States", currency: "USD" },
-    { code: "GB", name: "United Kingdom", currency: "GBP" },
-  ];
+  const brandName = config?.brand_name || process.env.NEXT_PUBLIC_BRAND_NAME || "Mridu Sut";
+  const rawActiveCountries = config?.countries?.filter((c) => c.active) || [];
+  const activeCountries =
+    rawActiveCountries.length > 0
+      ? rawActiveCountries
+      : [
+          { code: "IN", name: "India", currency: "INR" },
+          { code: "US", name: "United States", currency: "USD" },
+          { code: "GB", name: "United Kingdom", currency: "GBP" },
+        ];
+  const selectedCountry = activeCountries.some((c) => c.code === country)
+    ? country
+    : activeCountries[0].code;
 
   return (
     <header className="sticky top-0 z-40 border-b border-beige bg-ivory/95 backdrop-blur-md">
@@ -84,8 +91,9 @@ export function Header() {
         <div className="bg-forest px-4 py-2 text-center text-[11px] tracking-wide text-ivory">
           <div className="container-editorial relative flex items-center justify-center">
             <Link href={config?.announcement?.link || "/shop"} className="hover:underline">
-              {config?.announcement?.text ||
-                "Free standard shipping over ₹1,999 (India, PROPOSED) · Honest materials, calm essentials"}
+              {config?.announcement?.text && !/proposed|sandbox/i.test(config.announcement.text)
+                ? config.announcement.text
+                : "Mridu Sut · Little Moments, Wrapped in Love. · Breathable organic muslin essentials"}
             </Link>
             <button
               onClick={() => setBannerDismissed(true)}
@@ -111,7 +119,7 @@ export function Header() {
           </button>
           <Link href="/" className="group flex min-w-0 items-center gap-1.5 whitespace-nowrap sm:gap-2.5">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-forest font-serif text-sm italic font-medium text-ivory shadow-sm transition-transform duration-300 group-hover:rotate-12 sm:h-8 sm:w-8 sm:text-base">
-              o
+              M
             </span>
             <span className="truncate font-serif text-lg font-medium tracking-[-0.015em] text-forest sm:text-2xl">
               {brandName}
@@ -140,7 +148,7 @@ export function Header() {
             <Globe className="h-3 w-3 text-sage" />
             <select
               aria-label="Select shipping country"
-              value={country}
+              value={selectedCountry}
               onChange={(e) => setCountry(e.target.value)}
               className="bg-transparent text-ink focus:outline-none"
             >

@@ -6,7 +6,7 @@ const DEV_TOTP_SECRET = "JBSWY3DPEHPK3PXP";
 
 function generateTotp(): string {
   const totp = new OTPAuth.TOTP({
-    issuer: "Organic Muslin Admin",
+    issuer: "Mridu Sut Admin",
     label: "admin",
     algorithm: "SHA1",
     digits: 6,
@@ -27,7 +27,7 @@ async function adminLogin(page: Page, email: string, password: string) {
   await page.waitForURL(`${ADM_URL}/`);
 }
 
-test.describe("Organic Muslin D2C — Separate Custom Admin E2E", () => {
+test.describe("Mridu Sut — Separate Custom Admin E2E", () => {
   test("Owner MFA login -> Dashboard -> Products -> Inventory -> Orders -> Returns -> Refunds -> Responsive", async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (e) => pageErrors.push(e.message));
@@ -48,7 +48,7 @@ test.describe("Organic Muslin D2C — Separate Custom Admin E2E", () => {
     await expect(page.getByText("Sage Muslin Swaddle")).toBeVisible();
     await page.getByRole("button", { name: "Edit" }).first().click();
     await expect(page.getByRole("button", { name: "images" })).toBeVisible();
-    await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
 
     // Inventory page + ledger visible
     await page.getByRole("link", { name: "Inventory" }).click();

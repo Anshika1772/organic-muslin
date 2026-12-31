@@ -1,5 +1,5 @@
 """
-Django settings for Organic Muslin D2C Platform.
+Django settings for Mridu Sut D2C Platform.
 Follows PRD v1.0 Draft — PostgreSQL primary, Redis/Celery async, OWASP-aligned security.
 """
 import os
@@ -12,8 +12,8 @@ load_dotenv(BASE_DIR.parent / ".env")
 load_dotenv(BASE_DIR / ".env")
 
 # ---------- Brand & Business Config (PROPOSED / Configurable) ----------
-BRAND_NAME = os.getenv("BRAND_NAME", "Organic Muslin")
-BRAND_TAGLINE = os.getenv("BRAND_TAGLINE", "Thoughtful organic muslin essentials for little ones")
+BRAND_NAME = os.getenv("BRAND_NAME", "Mridu Sut")
+BRAND_TAGLINE = os.getenv("BRAND_TAGLINE", "Little Moments, Wrapped in Love.")
 BASE_CURRENCY = os.getenv("BASE_CURRENCY", "INR")
 BUSINESS_TIMEZONE = os.getenv("BUSINESS_TIMEZONE", "Asia/Kolkata")
 DEMO_MODE = os.getenv("DJANGO_ENV", "development") != "production"
@@ -86,35 +86,68 @@ TEMPLATES = [
 ]
 
 # ---------- Database (PostgreSQL primary; SQLite ONLY for local dev/CI fallback) ----------
-USE_SQLITE = os.getenv("USE_SQLITE", "true").lower() in ("1", "true", "yes")
-DATABASE_URL = os.getenv("DATABASE_URL", "")
+def build_database_config(*, is_production: bool, use_sqlite: bool, database_url: str, base_dir: Path) -> dict:
+    """Build Django DATABASES config; production strictly requires a valid PostgreSQL DATABASE_URL."""
+    from django.core.exceptions import ImproperlyConfigured
 
-if not USE_SQLITE and DATABASE_URL:
-    parsed = urlparse(DATABASE_URL)
+    raw_url = (database_url or "").strip()
+    if is_production:
+        if use_sqlite:
+            raise ImproperlyConfigured("USE_SQLITE must be false in production; configure PostgreSQL DATABASE_URL.")
+        if not raw_url:
+            raise ImproperlyConfigured("DATABASE_URL is required in production and must use PostgreSQL.")
+        parsed = urlparse(raw_url)
+        if parsed.scheme not in ("postgres", "postgresql"):
+            raise ImproperlyConfigured(
+                f"Unsupported DATABASE_URL scheme '{parsed.scheme or 'missing'}' in production; use postgres:// or postgresql://."
+            )
+        db_name = unquote(parsed.path.lstrip("/"))
+        if not parsed.hostname or not db_name:
+            raise ImproperlyConfigured("DATABASE_URL in production must include a hostname and database name.")
+    elif use_sqlite or not raw_url:
+        return {
+            "default": {
+                "ENGINE": "django.db.backends.sqlite3",
+                "NAME": base_dir / "db.sqlite3",
+                "OPTIONS": {"timeout": 30},
+            }
+        }
+    else:
+        parsed = urlparse(raw_url)
+        if parsed.scheme not in ("postgres", "postgresql"):
+            raise ImproperlyConfigured(
+                f"Unsupported DATABASE_URL scheme '{parsed.scheme or 'missing'}'; use postgres:// or postgresql://."
+            )
+        db_name = unquote(parsed.path.lstrip("/"))
+        if not parsed.hostname or not db_name:
+            raise ImproperlyConfigured("DATABASE_URL must include a hostname and database name.")
+
     db_options = {"connect_timeout": 10}
     sslmode = parse_qs(parsed.query).get("sslmode", [None])[0]
     if sslmode:
         db_options["sslmode"] = sslmode
-    DATABASES = {
+    return {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": unquote(parsed.path.lstrip("/")) or "omd_db",
+            "NAME": db_name,
             "USER": unquote(parsed.username) if parsed.username else "omd_user",
             "PASSWORD": unquote(parsed.password) if parsed.password else "",
-            "HOST": parsed.hostname or "localhost",
+            "HOST": parsed.hostname,
             "PORT": str(parsed.port or 5432),
             "CONN_MAX_AGE": 60,
             "OPTIONS": db_options,
         }
     }
-else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-            "OPTIONS": {"timeout": 30},
-        }
-    }
+
+
+USE_SQLITE = os.getenv("USE_SQLITE", "true").lower() in ("1", "true", "yes")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+DATABASES = build_database_config(
+    is_production=IS_PRODUCTION,
+    use_sqlite=USE_SQLITE,
+    database_url=DATABASE_URL,
+    base_dir=BASE_DIR,
+)
 
 # ---------- Caching (Redis when available; LocMem fallback in dev/test) ----------
 REDIS_URL = os.getenv("REDIS_URL", "")
@@ -197,6 +230,7 @@ CORS_ALLOW_HEADERS = [
     "x-cart-key",
     "x-admin-token",
     "x-customer-token",
+    "x-test-checkout-key",
 ]
 CORS_EXPOSE_HEADERS = ["x-request-id", "retry-after", "content-disposition"]
 CSRF_TRUSTED_ORIGINS = [
@@ -232,10 +266,10 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Organic Muslin D2C Platform API",
+    "TITLE": "Mridu Sut D2C Platform API",
     "DESCRIPTION": (
-        "Versioned REST API for the custom Organic Muslin D2C storefront (/api/v1/) "
-        "and separate custom admin dashboard (/api/v1/admin/). Aligned with PRD v1.0 Draft."
+        "Versioned REST API for the custom Mridu Sut D2C storefront (/api/v1/) "
+        "and separate custom admin dashboard (/api/v1/admin/). Little Moments, Wrapped in Love."
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -259,16 +293,50 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 PRIVATE_MEDIA_ROOT = BASE_DIR / "private_media"
 MEDIA_CDN_BASE_URL = os.getenv("MEDIA_CDN_BASE_URL", "http://localhost:8000/media")
-STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local")  # local | s3
+STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "local").lower()  # local | s3 | r2
+S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "")
+S3_REGION = os.getenv("S3_REGION", "auto")
+S3_ENDPOINT_URL = os.getenv("S3_ENDPOINT_URL", "")
+S3_ACCESS_KEY_ID = os.getenv("S3_ACCESS_KEY_ID", "")
+S3_SECRET_ACCESS_KEY = os.getenv("S3_SECRET_ACCESS_KEY", "")
+ADMIN_ALERT_EMAIL = os.getenv("ADMIN_ALERT_EMAIL", "")
 
 # ---------- Provider Adapter Configuration (All TBD — Sandbox defaults) ----------
-PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "sandbox")
+PAYMENT_PROVIDER = os.getenv("PAYMENT_PROVIDER", "sandbox").lower()
 PAYMENT_WEBHOOK_SECRET = os.getenv("PAYMENT_WEBHOOK_SECRET", "sandbox-webhook-secret-change-in-production")
-SHIPPING_PROVIDER = os.getenv("SHIPPING_PROVIDER", "sandbox")
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+SHIPPING_PROVIDER = os.getenv("SHIPPING_PROVIDER", "sandbox").lower()
 SHIPPING_WEBHOOK_SECRET = os.getenv("SHIPPING_WEBHOOK_SECRET", "sandbox-shipping-secret-change-in-production")
-EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "console")
+SHIPROCKET_EMAIL = os.getenv("SHIPROCKET_EMAIL", "")
+SHIPROCKET_PASSWORD = os.getenv("SHIPROCKET_PASSWORD", "")
+SHIPROCKET_API_TOKEN = os.getenv("SHIPROCKET_API_TOKEN", "")
+SHIPROCKET_PICKUP_LOCATION = os.getenv("SHIPROCKET_PICKUP_LOCATION", "Primary")
+# Explicit safety gate: never book real shipments unless explicitly enabled
+SHIPROCKET_LIVE_BOOKING_ENABLED = os.getenv("SHIPROCKET_LIVE_BOOKING_ENABLED", "false").lower() in ("1", "true", "yes")
+EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "console").lower()
 EMAIL_FROM_ADDRESS = os.getenv("EMAIL_FROM_ADDRESS", "noreply@example.com")
-WHATSAPP_PROVIDER = os.getenv("WHATSAPP_PROVIDER", "sandbox")
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+WHATSAPP_PROVIDER = os.getenv("WHATSAPP_PROVIDER", "sandbox").lower()
+
+# Store checkout mode: "open" | "test_closed"
+# Fail-closed in production: unset/empty/unknown defaults to "test_closed"
+_raw_store_mode = os.getenv("STORE_MODE", "").strip().lower()
+if _raw_store_mode in ("open", "test_closed"):
+    STORE_MODE = _raw_store_mode
+else:
+    STORE_MODE = "test_closed" if IS_PRODUCTION else "open"
+TEST_CHECKOUT_ACCESS_KEY = os.getenv("TEST_CHECKOUT_ACCESS_KEY", "")
+TEST_ACCESS_COOKIE_NAME = "omd_test_access"
+TEST_ACCESS_CSRF_COOKIE_NAME = "omd_test_csrf"
+TEST_ACCESS_COOKIE_TTL_SECONDS = int(os.getenv("TEST_ACCESS_COOKIE_TTL_SECONDS", 7200))  # 2 hours
+TEST_ACCESS_MAX_FAILED_ATTEMPTS = int(os.getenv("TEST_ACCESS_MAX_FAILED_ATTEMPTS", 5))
+TEST_ACCESS_LOCKOUT_SECONDS = int(os.getenv("TEST_ACCESS_LOCKOUT_SECONDS", 900))  # 15 minutes
+# Number of trusted reverse proxies appending to X-Forwarded-For (Render = 1)
+TRUSTED_PROXY_COUNT = max(1, int(os.getenv("TRUSTED_PROXY_COUNT", 1)))
+# Optional shared HMAC secret between Vercel proxy and Render backend to verify edge client IP
+PROXY_SHARED_SECRET = os.getenv("PROXY_SHARED_SECRET", "")
 
 # ---------- Business Defaults (All PROPOSED & configurable in Admin Settings) ----------
 DEFAULT_RESERVATION_MINUTES = 15  # BR-S02
@@ -298,6 +366,8 @@ if IS_PRODUCTION:
         raise ImproperlyConfigured("Set a strong unique DJANGO_SECRET_KEY (min 50 chars) in production.")
     if USE_SQLITE:
         raise ImproperlyConfigured("USE_SQLITE must be false in production; configure PostgreSQL DATABASE_URL.")
+    if not REDIS_URL:
+        raise ImproperlyConfigured("REDIS_URL is required in production so rate limits and cache are shared across workers.")
     if not COOKIE_SECURE:
         raise ImproperlyConfigured("COOKIE_SECURE must be true in production (HTTPS required).")
     if not MFA_ENCRYPTION_KEY:
@@ -311,6 +381,26 @@ if IS_PRODUCTION:
             "PAYMENT_PROVIDER cannot be 'sandbox' when DJANGO_ENV=production "
             "(set ALLOW_SANDBOX_PAYMENTS=true only for initial non-transactional preview deploys)."
         )
+    if PAYMENT_PROVIDER == "razorpay":
+        if not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET:
+            raise ImproperlyConfigured("RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required when PAYMENT_PROVIDER=razorpay.")
+        if not RAZORPAY_WEBHOOK_SECRET:
+            raise ImproperlyConfigured("RAZORPAY_WEBHOOK_SECRET is required when PAYMENT_PROVIDER=razorpay.")
+    if STORAGE_BACKEND in ("s3", "r2"):
+        if not S3_BUCKET_NAME or not S3_ACCESS_KEY_ID or not S3_SECRET_ACCESS_KEY:
+            raise ImproperlyConfigured(
+                "S3_BUCKET_NAME, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when STORAGE_BACKEND=s3 or r2."
+            )
+    if EMAIL_PROVIDER == "resend":
+        if not RESEND_API_KEY or not EMAIL_FROM_ADDRESS or EMAIL_FROM_ADDRESS == "noreply@example.com":
+            raise ImproperlyConfigured(
+                "RESEND_API_KEY and a verified EMAIL_FROM_ADDRESS are required when EMAIL_PROVIDER=resend."
+            )
+    if SHIPPING_PROVIDER == "shiprocket":
+        if not SHIPROCKET_API_TOKEN and (not SHIPROCKET_EMAIL or not SHIPROCKET_PASSWORD):
+            raise ImproperlyConfigured(
+                "SHIPROCKET_API_TOKEN or SHIPROCKET_EMAIL + SHIPROCKET_PASSWORD are required when SHIPPING_PROVIDER=shiprocket."
+            )
 
     # TLS proxy & HSTS hardening for Render
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

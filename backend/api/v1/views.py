@@ -42,16 +42,30 @@ from apps.commerce.services import (
     build_checkout_quote,
     create_order_from_checkout,
     create_return_request,
+    ensure_checkout_enabled,
     get_or_create_cart,
     get_variant_price_for_country,
     merge_guest_cart_into_customer,
     process_payment_webhook,
     serialize_cart_state,
     set_cart_item,
+    sign_test_access_cookie,
     transition_order_status,
     validate_coupon,
+    verify_test_access_cookie,
 )
-from apps.core.adapters.storage import get_object_storage
+from apps.core.adapters.payments import (
+    verify_razorpay_checkout_signature,
+    verify_razorpay_webhook_signature,
+)
+from django.core import signing
+from apps.core.adapters.storage import (
+    DEFAULT_PRIVATE_URL_TTL_SECONDS,
+    get_object_storage,
+    parse_private_uri,
+    sign_private_media_token,
+    verify_private_media_token,
+)
 from apps.core.crypto import compute_webhook_signature, verify_webhook_signature
 from apps.core.exceptions import PRDAPIException
 from apps.core.permissions import IsAuthenticatedCustomer, IsVerifiedCustomer
@@ -136,7 +150,21 @@ def _serialize_product_card(product: Product, country_code: str = "IN") -> dict:
     }
 
 
-def _serialize_order_detail(order: Order) -> dict:
+def _build_customer_return_photo_urls(photos: list, customer_id) -> list[str]:
+    if not photos or not customer_id:
+        return []
+    urls = []
+    for p in photos:
+        if isinstance(p, str) and p.startswith("private://returns/"):
+            try:
+                tok = sign_private_media_token(p, scope="customer", actor_id=str(customer_id))
+                urls.append(f"/api/v1/uploads/private/?token={tok}")
+            except ValueError:
+                continue
+    return urls
+
+
+def _serialize_order_detail(order: Order, include_return_photos: bool = False) -> dict:
     items = [
         {
             "id": str(oi.id),
@@ -224,6 +252,11 @@ def _serialize_order_detail(order: Order) -> dict:
                 "reason": r.reason,
                 "decision_note": r.decision_note,
                 "created_at": r.created_at.isoformat(),
+                **(
+                    {"photo_urls": _build_customer_return_photo_urls(r.photos or [], order.customer_id)}
+                    if include_return_photos and order.customer_id
+                    else {}
+                ),
             }
             for r in order.returns.all()
         ],
@@ -256,6 +289,7 @@ def storefront_config(request):
             "tagline": settings.BRAND_TAGLINE,
             "base_currency": settings.BASE_CURRENCY,
             "payment_mode": settings.PAYMENT_PROVIDER,
+            "store_mode": settings.STORE_MODE,
             "gift_wrap_price_minor": settings.DEFAULT_GIFT_WRAP_PRICE_MINOR,
             "countries": countries,
             "announcement": banner.body if banner else None,
@@ -483,7 +517,7 @@ def _serialize_address(a: Address) -> dict:
 @permission_classes([IsAuthenticatedCustomer])
 def customer_orders(request):
     orders = Order.objects.filter(customer=request.customer).prefetch_related("items", "shipments", "payments", "events", "returns")
-    return Response({"items": [_serialize_order_detail(o) for o in orders], "total": orders.count()})
+    return Response({"items": [_serialize_order_detail(o, include_return_photos=True) for o in orders], "total": orders.count()})
 
 
 @api_view(["GET"])
@@ -492,7 +526,7 @@ def customer_order_detail(request, order_id):
     order = Order.objects.filter(Q(id=order_id) if _is_uuid(order_id) else Q(number=order_id), customer=request.customer).first()
     if not order:
         raise PRDAPIException("NOT_FOUND", "Order not found.", 404)
-    return Response(_serialize_order_detail(order))
+    return Response(_serialize_order_detail(order, include_return_photos=True))
 
 
 @api_view(["GET", "POST"])
@@ -845,8 +879,164 @@ def cart_coupon(request):
 
 # ==================== CHECKOUT & ORDERS (API-17..22) ====================
 
+def _is_trusted_browser_origin(request) -> bool:
+    from urllib.parse import urlparse
+
+    allowed_origins = set(getattr(settings, "CORS_ALLOWED_ORIGINS", []) or []) | set(
+        getattr(settings, "CSRF_TRUSTED_ORIGINS", []) or []
+    )
+    allowed_hosts = {urlparse(o).netloc.lower() for o in allowed_origins if o}
+    allowed_hosts.add(request.get_host().lower())
+
+    origin = (request.META.get("HTTP_ORIGIN") or "").strip()
+    if origin:
+        return origin.rstrip("/") in {o.rstrip("/") for o in allowed_origins} or urlparse(origin).netloc.lower() in allowed_hosts
+    referer = (request.META.get("HTTP_REFERER") or "").strip()
+    if referer:
+        return urlparse(referer).netloc.lower() in allowed_hosts
+    return True
+
+
+def _client_ip_hash(request) -> str:
+    """
+    Resolve an unspoofable client IP hash for rate limiting:
+    1. If PROXY_SHARED_SECRET is configured and Vercel's HMAC-signed X-Proxy-Client-IP verifies,
+       use it (prevents one tester behind Vercel's shared egress IP from locking out all testers).
+    2. Otherwise, read from the RIGHT side of X-Forwarded-For using TRUSTED_PROXY_COUNT
+       (never the attacker-controlled leftmost entry). Fall back to REMOTE_ADDR.
+    """
+    import hashlib
+    import hmac
+
+    proxy_secret = (getattr(settings, "PROXY_SHARED_SECRET", "") or "").strip()
+    signed_ip = (request.META.get("HTTP_X_PROXY_CLIENT_IP") or "").strip()
+    signed_sig = (request.META.get("HTTP_X_PROXY_IP_SIG") or "").strip()
+    if proxy_secret and signed_ip and signed_sig:
+        expected = hmac.new(proxy_secret.encode("utf-8"), signed_ip.encode("utf-8"), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(expected, signed_sig):
+            return hashlib.sha256(signed_ip.encode("utf-8")).hexdigest()[:16]
+
+    trusted_hops = max(1, int(getattr(settings, "TRUSTED_PROXY_COUNT", 1)))
+    xff_parts = [p.strip() for p in (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",") if p.strip()]
+    if len(xff_parts) >= trusted_hops:
+        raw_ip = xff_parts[-trusted_hops]
+    else:
+        raw_ip = (request.META.get("REMOTE_ADDR") or "unknown").strip()
+    return hashlib.sha256(raw_ip.encode("utf-8")).hexdigest()[:16]
+
+
+@api_view(["GET", "POST", "DELETE"])
+def checkout_test_access(request):
+    """
+    Browser unlock endpoint for STORE_MODE=test_closed.
+    - GET issues a double-submit CSRF cookie & reports unlock status (never exposes the key).
+    - POST verifies same-origin + CSRF token + rate limit + constant-time key check,
+      then sets an HttpOnly signed cookie bound to the current TEST_CHECKOUT_ACCESS_KEY.
+    - Never logs the submitted or configured key.
+    """
+    import hmac
+    import secrets
+    from django.core.cache import cache
+
+    cookie_name = settings.TEST_ACCESS_COOKIE_NAME
+    csrf_cookie_name = settings.TEST_ACCESS_CSRF_COOKIE_NAME
+    ttl = settings.TEST_ACCESS_COOKIE_TTL_SECONDS
+    max_attempts = settings.TEST_ACCESS_MAX_FAILED_ATTEMPTS
+    lockout_s = settings.TEST_ACCESS_LOCKOUT_SECONDS
+
+    if request.method == "GET":
+        csrf_tok = request.COOKIES.get(csrf_cookie_name) or secrets.token_urlsafe(32)
+        unlocked = verify_test_access_cookie(request.COOKIES.get(cookie_name, ""))
+        resp = Response(
+            {
+                "store_mode": settings.STORE_MODE,
+                "unlocked": unlocked,
+                "csrf_token": csrf_tok,
+            }
+        )
+        resp.set_cookie(
+            csrf_cookie_name,
+            csrf_tok,
+            max_age=ttl,
+            httponly=False,
+            secure=settings.COOKIE_SECURE,
+            samesite="Lax",
+            path="/",
+        )
+        return resp
+
+    if request.method == "DELETE":
+        if not _is_trusted_browser_origin(request):
+            raise PRDAPIException("PERMISSION_DENIED", "Cross-origin request rejected.", 403)
+        csrf_cookie = (request.COOKIES.get(csrf_cookie_name) or "").strip()
+        csrf_header = (request.META.get("HTTP_X_CSRFTOKEN") or "").strip()
+        if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_header, csrf_cookie):
+            raise PRDAPIException("PERMISSION_DENIED", "Invalid or missing CSRF token.", 403)
+        resp = Response({"unlocked": False})
+        resp.delete_cookie(cookie_name, path="/")
+        return resp
+
+    if not _is_trusted_browser_origin(request):
+        raise PRDAPIException("PERMISSION_DENIED", "Cross-origin request rejected.", 403)
+
+    csrf_cookie = (request.COOKIES.get(csrf_cookie_name) or "").strip()
+    csrf_header = (request.META.get("HTTP_X_CSRFTOKEN") or "").strip()
+    if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_header, csrf_cookie):
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid or missing CSRF token.", 403)
+
+    rate_key = f"test_access_fail:{_client_ip_hash(request)}"
+    fails = int(cache.get(rate_key, 0) or 0)
+    if fails >= max_attempts:
+        resp = Response(
+            {"error": {"code": "RATE_LIMITED", "message": "Too many failed attempts. Try again later.", "fields": {}}},
+            status=429,
+        )
+        resp["Retry-After"] = str(lockout_s)
+        return resp
+
+    configured_key = (getattr(settings, "TEST_CHECKOUT_ACCESS_KEY", "") or "").strip()
+    if not configured_key:
+        raise PRDAPIException("CHECKOUT_CLOSED", "Store is currently closed to real orders (test mode).", 503)
+
+    submitted_key = str(request.data.get("access_key") or "").strip()
+    if not submitted_key or not hmac.compare_digest(submitted_key, configured_key):
+        if cache.add(rate_key, 1, timeout=lockout_s):
+            new_fails = 1
+        else:
+            try:
+                new_fails = int(cache.incr(rate_key))
+            except ValueError:
+                cache.set(rate_key, 1, timeout=lockout_s)
+                new_fails = 1
+        if new_fails >= max_attempts:
+            resp = Response(
+                {"error": {"code": "RATE_LIMITED", "message": "Too many failed attempts. Try again later.", "fields": {}}},
+                status=429,
+            )
+            resp["Retry-After"] = str(lockout_s)
+            return resp
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid test access key.", 403)
+
+    cache.delete(rate_key)
+    signed_val = sign_test_access_cookie(configured_key)
+    resp = Response({"unlocked": True, "expires_in": ttl}, status=200)
+    resp.set_cookie(
+        cookie_name,
+        signed_val,
+        max_age=ttl,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite="Lax",
+        path="/",
+    )
+    return resp
+
+
 @api_view(["POST"])
 def checkout_quote(request):
+    test_key = request.META.get("HTTP_X_TEST_CHECKOUT_KEY", "")
+    test_cookie = request.COOKIES.get(settings.TEST_ACCESS_COOKIE_NAME, "")
+    ensure_checkout_enabled(test_key, test_cookie)
     cart, new_key = get_or_create_cart(request)
     addr = request.data.get("shipping_address") or {}
     country_code = addr.get("country") or request.data.get("country") or "IN"
@@ -858,6 +1048,8 @@ def checkout_quote(request):
         gift_wrap=bool(request.data.get("gift_wrap", False)),
         customer=request.customer,
         email=request.data.get("email", ""),
+        test_checkout_key=test_key,
+        test_access_cookie=test_cookie,
     )
     resp = Response(data)
     _set_cart_cookie(resp, new_key)
@@ -866,6 +1058,9 @@ def checkout_quote(request):
 
 @api_view(["POST"])
 def checkout_create_order(request):
+    test_key = request.META.get("HTTP_X_TEST_CHECKOUT_KEY", "")
+    test_cookie = request.COOKIES.get(settings.TEST_ACCESS_COOKIE_NAME, "")
+    ensure_checkout_enabled(test_key, test_cookie)
     idem_key = request.META.get("HTTP_IDEMPOTENCY_KEY", "").strip()
     cart, new_key = get_or_create_cart(request)
     data = request.data
@@ -883,6 +1078,8 @@ def checkout_create_order(request):
         marketing_consent=bool(data.get("marketing_consent", False)),
         customer=request.customer,
         return_url=data.get("return_url", ""),
+        test_checkout_key=test_key,
+        test_access_cookie=test_cookie,
     )
     resp = Response(result, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
     _set_cart_cookie(resp, new_key)
@@ -925,9 +1122,93 @@ def sandbox_confirm_payment(request, order_number):
 
 
 @api_view(["POST"])
+def verify_razorpay_payment(request, order_number):
+    """
+    Server-side cryptographic verification of Razorpay Checkout return signature.
+    NEVER marks an order paid on frontend callback alone — verifies HMAC-SHA256 using
+    RAZORPAY_KEY_SECRET and confirms razorpay_order_id matches Payment.provider_ref.
+    """
+    if settings.PAYMENT_PROVIDER != "razorpay":
+        raise PRDAPIException("VALIDATION_ERROR", "Razorpay verification is not active.", 400)
+    order = Order.objects.prefetch_related("payments").filter(number=order_number).first()
+    if not order:
+        raise PRDAPIException("NOT_FOUND", "Order not found.", 404)
+    payment = order.payments.filter(provider="razorpay").first()
+    if not payment:
+        raise PRDAPIException("NOT_FOUND", "No Razorpay payment found for this order.", 404)
+
+    rzp_order_id = str(request.data.get("razorpay_order_id") or "").strip()
+    rzp_payment_id = str(request.data.get("razorpay_payment_id") or "").strip()
+    rzp_signature = str(request.data.get("razorpay_signature") or "").strip()
+    if not rzp_order_id or not rzp_payment_id or not rzp_signature:
+        raise PRDAPIException("VALIDATION_ERROR", "Missing Razorpay payment verification fields.", 400)
+    if rzp_order_id != payment.provider_ref:
+        raise PRDAPIException("VALIDATION_ERROR", "Razorpay order ID does not match this order.", 400)
+    if not verify_razorpay_checkout_signature(rzp_order_id, rzp_payment_id, rzp_signature, settings.RAZORPAY_KEY_SECRET):
+        raise PRDAPIException("UNAUTHENTICATED", "Invalid payment signature.", 401)
+
+    res = process_payment_webhook(
+        provider="razorpay",
+        event_id=f"verify_{rzp_payment_id}",
+        event_type="payment.captured",
+        payload={
+            "provider_ref": rzp_order_id,
+            "gateway_payment_id": rzp_payment_id,
+            "order_number": order.number,
+            "method": "razorpay",
+        },
+    )
+    order.refresh_from_db()
+    cart_key = request.COOKIES.get(settings.CART_COOKIE_NAME) or request.META.get("HTTP_X_CART_KEY")
+    if cart_key:
+        Cart.objects.filter(session_key=cart_key, status="active").update(status="converted")
+    return Response({"verification": res, "order": _serialize_order_detail(order)})
+
+
+@api_view(["POST"])
 def webhook_payments(request):
-    """PRD 36.9 & 37: Constant-time HMAC verification + timestamp replay window + idempotency."""
+    """
+    Idempotent payment webhook endpoint supporting:
+    - Razorpay (X-Razorpay-Signature HMAC-SHA256 over raw body + X-Razorpay-Event-Id)
+    - Generic/Sandbox (X-Webhook-Signature + X-Webhook-Timestamp with 5-min replay check)
+    """
+    import hashlib
+
     raw_body = request.body or b""
+    rzp_sig = request.META.get("HTTP_X_RAZORPAY_SIGNATURE", "")
+    if rzp_sig:
+        secret = getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "")
+        if not verify_razorpay_webhook_signature(raw_body, rzp_sig, secret):
+            raise PRDAPIException("UNAUTHENTICATED", "Invalid Razorpay webhook signature.", 401)
+        try:
+            body = json.loads(raw_body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise PRDAPIException("VALIDATION_ERROR", "Invalid JSON payload.", 400)
+        event_type = str(body.get("event") or "")
+        event_id = str(
+            request.META.get("HTTP_X_RAZORPAY_EVENT_ID")
+            or f"rzp_{hashlib.sha256(raw_body).hexdigest()[:32]}"
+        )
+        pay_entity = (body.get("payload") or {}).get("payment", {}).get("entity", {}) or {}
+        ord_entity = (body.get("payload") or {}).get("order", {}).get("entity", {}) or {}
+        ref_entity = (body.get("payload") or {}).get("refund", {}).get("entity", {}) or {}
+        norm_payload = {
+            "provider_ref": str(pay_entity.get("order_id") or ord_entity.get("id") or ""),
+            "gateway_payment_id": str(pay_entity.get("id") or ref_entity.get("payment_id") or ""),
+            "order_number": str(
+                (pay_entity.get("notes") or {}).get("order_number")
+                or (ord_entity.get("notes") or {}).get("order_number")
+                or ""
+            ),
+            "method": str(pay_entity.get("method") or "razorpay"),
+            "failure_code": str(pay_entity.get("error_code") or "payment_failed"),
+            "refund_id": str(ref_entity.get("id") or ""),
+            "amount_minor": pay_entity.get("amount") if pay_entity.get("amount") is not None else ord_entity.get("amount"),
+            "currency": str(pay_entity.get("currency") or ord_entity.get("currency") or ""),
+        }
+        result = process_payment_webhook("razorpay", event_id, event_type, norm_payload)
+        return Response(result, status=200)
+
     sig = request.META.get("HTTP_X_WEBHOOK_SIGNATURE", "")
     ts = request.META.get("HTTP_X_WEBHOOK_TIMESTAMP", "")
     if not verify_webhook_signature(raw_body, sig, ts, settings.PAYMENT_WEBHOOK_SECRET):
@@ -990,12 +1271,24 @@ def returns_create(request):
     order = Order.objects.filter(id=order_id, customer=request.customer).first()
     if not order:
         raise PRDAPIException("NOT_FOUND", "Order not found.", 404)
+    photos = request.data.get("photos") or []
+    for p in photos:
+        if isinstance(p, str) and p.startswith("private://"):
+            try:
+                folder, _ = parse_private_uri(p)
+            except ValueError:
+                raise PRDAPIException("VALIDATION_ERROR", "Invalid return photo reference.", 400)
+            if folder != "returns":
+                raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+            for rr in ReturnRequest.objects.select_related("order").exclude(photos=[]).only("id", "photos", "order__customer_id"):
+                if p in (rr.photos or []) and rr.order.customer_id != request.customer.id:
+                    raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this photo.", 403)
     ret = create_return_request(
         order=order,
         items_payload=request.data.get("items") or [],
         reason=request.data.get("reason", ""),
         comment=request.data.get("comment", ""),
-        photos=request.data.get("photos") or [],
+        photos=photos,
     )
     return Response({"id": str(ret.id), "return_number": ret.number, "status": ret.status}, status=201)
 
@@ -1164,8 +1457,55 @@ def customer_upload_image(request):
         ext = validate_upload_file(f, kind="image", max_mb=5)
     except ValueError as exc:
         raise PRDAPIException("VALIDATION_ERROR", str(exc), 400)
-    url = get_object_storage().save(f, folder="returns", ext=ext, private=False)
-    return Response({"url": url}, status=201)
+    uri = get_object_storage().save(f, folder="returns", ext=ext, private=True)
+    token = sign_private_media_token(uri, scope="customer", actor_id=str(request.customer.id))
+    return Response(
+        {
+            "url": uri,
+            "signed_url": f"/api/v1/uploads/private/?token={token}",
+            "expires_in": DEFAULT_PRIVATE_URL_TTL_SECONDS,
+        },
+        status=201,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticatedCustomer])
+def customer_private_media(request):
+    """Serve a customer's own private return photo using a short-lived HMAC-signed token."""
+    token = request.query_params.get("token", "")
+    try:
+        data = verify_private_media_token(token, max_age=DEFAULT_PRIVATE_URL_TTL_SECONDS)
+    except signing.SignatureExpired:
+        raise PRDAPIException("PERMISSION_DENIED", "Media link has expired.", 403)
+    except (signing.BadSignature, ValueError):
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid media link.", 403)
+
+    if data["scope"] != "customer" or data["actor_id"] != str(request.customer.id):
+        raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    uri = data["uri"]
+    folder, filename = parse_private_uri(uri)
+    if folder != "returns":
+        raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    # Re-verify live ownership if attached to a return request
+    for rr in ReturnRequest.objects.select_related("order").exclude(photos=[]).only("id", "photos", "order__customer_id"):
+        if uri in (rr.photos or []) and rr.order.customer_id != request.customer.id:
+            raise PRDAPIException("PERMISSION_DENIED", "You do not have access to this file.", 403)
+
+    try:
+        content, content_type = get_object_storage().read_private(uri)
+    except FileNotFoundError:
+        raise PRDAPIException("NOT_FOUND", "File not found.", 404)
+    except ValueError:
+        raise PRDAPIException("PERMISSION_DENIED", "Invalid media path.", 403)
+
+    resp = HttpResponse(content, content_type=content_type)
+    resp["Cache-Control"] = "private, no-store"
+    resp["X-Content-Type-Options"] = "nosniff"
+    resp["Content-Disposition"] = f'inline; filename="{filename}"'
+    return resp
 
 
 def _is_uuid(val: str) -> bool:

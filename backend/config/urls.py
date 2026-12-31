@@ -1,4 +1,4 @@
-"""Versioned URL routing for Organic Muslin D2C Platform."""
+"""Versioned URL routing for Mridu Sut D2C Platform."""
 from django.conf import settings
 from django.conf.urls.static import static
 from django.urls import include, path

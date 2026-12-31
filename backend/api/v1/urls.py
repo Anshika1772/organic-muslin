@@ -34,14 +34,17 @@ urlpatterns = [
     path("cart/items/<uuid:variant_id>/", views.cart_item_delete, name="cart-item-delete"),
     path("cart/coupon/", views.cart_coupon, name="cart-coupon"),
     # Checkout & Orders (API-17..22)
+    path("checkout/test-access/", views.checkout_test_access, name="checkout-test-access"),
     path("checkout/quote/", views.checkout_quote, name="checkout-quote"),
     path("checkout/orders/", views.checkout_create_order, name="checkout-orders"),
     path("checkout/orders/<str:order_number>/sandbox-pay/", views.sandbox_confirm_payment, name="sandbox-pay"),
+    path("checkout/orders/<str:order_number>/verify-payment/", views.verify_razorpay_payment, name="verify-razorpay-payment"),
     path("orders/<str:number>/tracking/", views.order_tracking, name="order-tracking"),
     path("orders/<str:number>/packing-slip/", views.order_packing_slip_pdf, name="order-packing-slip"),
     path("orders/<uuid:order_id>/cancel/", views.order_cancel, name="order-cancel"),
     path("returns/", views.returns_create, name="returns-create"),
     path("uploads/", views.customer_upload_image, name="customer-upload"),
+    path("uploads/private/", views.customer_private_media, name="customer-private-media"),
     # Webhooks (API-19, API-24)
     path("webhooks/payments/", views.webhook_payments, name="webhook-payments"),
     path("webhooks/shipping/", views.webhook_shipping, name="webhook-shipping"),

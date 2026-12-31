@@ -48,7 +48,7 @@ from apps.inventory.models import Batch, Inventory, InventoryMovement
 
 
 class Command(BaseCommand):
-    help = "Seed idempotent DEMO data for Organic Muslin D2C Platform (clearly labelled)."
+    help = "Seed idempotent DEMO data for Mridu Sut D2C Platform (clearly labelled)."
 
     def handle(self, *args, **options):
         if getattr(settings, "IS_PRODUCTION", False) or not getattr(settings, "DEMO_MODE", False):
@@ -819,9 +819,9 @@ class Command(BaseCommand):
 
             # 13. CMS Content Pages, Announcement, Hero, FAQs
             cms_items = [
-                ("banner", "announcement-bar", "Announcement Bar", {"text": "Free standard shipping on orders over ₹1,999 (India, PROPOSED) · Sandbox checkout mode active", "link": "/shop", "active": True}, False),
+                ("banner", "announcement-bar", "Announcement Bar", {"text": "Mridu Sut · Little Moments, Wrapped in Love. · Free standard shipping over ₹1,999 (India, PROPOSED)", "link": "/shop", "active": True}, False),
                 ("section", "hero", "Homepage Hero", {
-                    "eyebrow": "Calm, Honest Baby Essentials",
+                    "eyebrow": "Little Moments, Wrapped in Love.",
                     "headline": "Breathable softness crafted with complete transparency.",
                     "subheadline": "Airy organic muslin swaddles, gentle newborn apparel, and plastic-free gift sets — built around verifiable material honesty.",
                     "cta_label": "Shop Collection",
@@ -910,7 +910,7 @@ class Command(BaseCommand):
 
             # 14. Settings (All PROPOSED values configurable without code changes)
             settings_specs = [
-                ("store_name", {"value": "Organic Muslin"}, "Working brand name (PRD Section 27 TBD)"),
+                ("store_name", {"value": "Mridu Sut"}, "Brand name"),
                 ("base_currency", {"value": "INR"}, "Base reporting currency"),
                 ("business_timezone", {"value": "Asia/Kolkata"}, "Business timezone for daily KPI calculations"),
                 ("reservation_minutes", {"value": 15}, "PROPOSED stock reservation hold during payment (BR-S02)"),

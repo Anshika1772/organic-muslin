@@ -1,4 +1,4 @@
-# API Reference — Organic Muslin D2C Platform
+# API Reference — Mridu Sut D2C Platform
 
 Interactive OpenAPI / Swagger UI is served live at:
 - Schema JSON/YAML: `GET /api/schema/`

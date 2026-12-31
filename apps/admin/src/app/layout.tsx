@@ -4,8 +4,11 @@ import { AdminProvider } from "@/components/AdminProvider";
 import { AdminShell } from "@/components/AdminShell";
 
 export const metadata: Metadata = {
-  title: "OMD Custom Admin Console",
-  description: "Separate role-based administration console with mandatory MFA.",
+  title: {
+    default: "Mridu Sut — Admin Console",
+    template: "%s | Mridu Sut Admin",
+  },
+  description: "Mridu Sut role-based administration console with mandatory MFA. Little Moments, Wrapped in Love.",
 };
 
 export default function AdminRootLayout({ children }: { children: React.ReactNode }) {
@@ -15,7 +18,7 @@ export default function AdminRootLayout({ children }: { children: React.ReactNod
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,SOFT,wght@0,9..144,50..100,400..600;1,9..144,50..100,400..500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
       </head>

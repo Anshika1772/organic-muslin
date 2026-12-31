@@ -7,9 +7,11 @@ BR-R01..R10 (Returns, Inspection, Refund allocation & balance guard)
 """
 from datetime import timedelta
 import hashlib
+import hmac
 import json
 import uuid
 from django.conf import settings
+from django.core import signing
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.utils import timezone
@@ -354,6 +356,80 @@ def set_cart_item(cart: Cart, variant_id: str, quantity: int) -> dict:
 
 # ---------- Checkout Quote & Order Creation ----------
 
+TEST_ACCESS_SIGNING_SALT = "mridu-sut-test-access-v1"
+
+
+def _derive_test_access_signing_key(configured_key: str) -> str:
+    return hashlib.sha256(configured_key.encode("utf-8")).hexdigest()
+
+
+def sign_test_access_cookie(configured_key: str) -> str:
+    """Sign a short-lived test-access cookie bound to the current TEST_CHECKOUT_ACCESS_KEY."""
+    signer = signing.TimestampSigner(
+        key=_derive_test_access_signing_key(configured_key),
+        salt=TEST_ACCESS_SIGNING_SALT,
+    )
+    return signer.sign("granted")
+
+
+def verify_test_access_cookie(cookie_val: str | None, configured_key: str | None = None, max_age: int | None = None) -> bool:
+    """Verify signature, TTL, and binding to the current TEST_CHECKOUT_ACCESS_KEY (rotation invalidates old cookies)."""
+    key = (configured_key if configured_key is not None else getattr(settings, "TEST_CHECKOUT_ACCESS_KEY", "")).strip()
+    raw = (cookie_val or "").strip()
+    if not key or not raw:
+        return False
+    ttl = int(max_age if max_age is not None else getattr(settings, "TEST_ACCESS_COOKIE_TTL_SECONDS", 7200))
+    signer = signing.TimestampSigner(
+        key=_derive_test_access_signing_key(key),
+        salt=TEST_ACCESS_SIGNING_SALT,
+    )
+    try:
+        unsigned = signer.unsign(raw, max_age=ttl)
+    except (signing.SignatureExpired, signing.BadSignature):
+        return False
+    return hmac.compare_digest(unsigned, "granted")
+
+
+def ensure_checkout_enabled(
+    test_checkout_key: str | None = None,
+    test_access_cookie: str | None = None,
+) -> None:
+    """
+    Enforce backend checkout gates:
+    1. Production + sandbox provider -> 503 CHECKOUT_UNAVAILABLE (preview mode).
+    2. STORE_MODE=test_closed (or missing/invalid in production) -> fail-closed 503 CHECKOUT_CLOSED
+       unless caller presents a valid X-Test-Checkout-Key header OR valid signed omd_test_access cookie.
+    """
+    is_prod = bool(getattr(settings, "IS_PRODUCTION", False)) or (
+        str(getattr(settings, "DJANGO_ENV", "development")).lower() == "production"
+    )
+    provider = str(getattr(settings, "PAYMENT_PROVIDER", "sandbox")).lower()
+    if is_prod and provider == "sandbox":
+        raise PRDAPIException(
+            "CHECKOUT_UNAVAILABLE",
+            "Transactional checkout is unavailable in preview mode.",
+            503,
+        )
+
+    raw_mode = str(getattr(settings, "STORE_MODE", "") or "").strip().lower()
+    if raw_mode in ("open", "test_closed"):
+        store_mode = raw_mode
+    else:
+        store_mode = "test_closed" if is_prod else "open"
+
+    if store_mode == "test_closed":
+        configured_key = str(getattr(settings, "TEST_CHECKOUT_ACCESS_KEY", "") or "").strip()
+        provided_key = str(test_checkout_key or "").strip()
+        header_ok = bool(configured_key and provided_key and hmac.compare_digest(provided_key, configured_key))
+        cookie_ok = verify_test_access_cookie(test_access_cookie, configured_key=configured_key)
+        if not header_ok and not cookie_ok:
+            raise PRDAPIException(
+                "CHECKOUT_CLOSED",
+                "Store is currently closed to real orders (test mode).",
+                503,
+            )
+
+
 def build_checkout_quote(
     cart: Cart,
     country_code: str,
@@ -362,8 +438,11 @@ def build_checkout_quote(
     gift_wrap: bool = False,
     customer=None,
     email: str = "",
+    test_checkout_key: str | None = None,
+    test_access_cookie: str | None = None,
 ) -> dict:
     """PRD 36.7: Server-calculated quote valid for 15 minutes."""
+    ensure_checkout_enabled(test_checkout_key, test_access_cookie)
     cc = (country_code or "").strip().upper()
     country = Country.objects.filter(code=cc, active=True).first()
     if not country:
@@ -525,6 +604,8 @@ def create_order_from_checkout(
     marketing_consent: bool = False,
     customer=None,
     return_url: str = "",
+    test_checkout_key: str | None = None,
+    test_access_cookie: str | None = None,
 ) -> tuple[dict, bool]:
     """
     PRD 36.8: Single atomic DB transaction:
@@ -534,6 +615,7 @@ def create_order_from_checkout(
     - Creates Order, OrderItems (snapshots), OrderEvent, Payment intent (Sandbox/adapter)
     Returns (response_dict, created_bool)
     """
+    ensure_checkout_enabled(test_checkout_key, test_access_cookie)
     if not idempotency_key or len(idempotency_key) > 64:
         raise PRDAPIException("VALIDATION_ERROR", "Idempotency-Key header is required.", 400, {"idempotency_key": "Required."})
 
@@ -615,6 +697,8 @@ def create_order_from_checkout(
             gift_wrap=gift_wrap,
             customer=customer,
             email=clean_email,
+            test_checkout_key=test_checkout_key,
+            test_access_cookie=test_access_cookie,
         )
 
         # If client supplied an older quote_id whose total differs, notify PRICE_CHANGED (BR-P05, 36.7)
@@ -715,7 +799,7 @@ def create_order_from_checkout(
             order=order,
             provider=intent.provider,
             provider_ref=intent.provider_ref,
-            method="sandbox_card",
+            method="sandbox_card" if intent.provider == "sandbox" else "razorpay",
             amount_minor=order.total_minor,
             currency=order.currency,
             status="created",
@@ -736,6 +820,12 @@ def create_order_from_checkout(
 
 
 def _format_order_created_response(order: Order, payment: Payment | None) -> dict:
+    provider = payment.provider if payment else "sandbox"
+    key_id = ""
+    mode = "sandbox"
+    if provider == "razorpay":
+        key_id = getattr(settings, "RAZORPAY_KEY_ID", "")
+        mode = "test" if key_id.startswith("rzp_test_") else "live"
     return {
         "order_id": str(order.id),
         "order_number": order.number,
@@ -749,10 +839,12 @@ def _format_order_created_response(order: Order, payment: Payment | None) -> dic
         "total_minor": order.total_minor,
         "reservation_expires_at": order.reservation_expires_at.isoformat() if order.reservation_expires_at else None,
         "payment": {
-            "provider": payment.provider if payment else "sandbox",
+            "provider": provider,
             "provider_ref": payment.provider_ref if payment else "",
+            "gateway_payment_id": payment.gateway_payment_id if payment else "",
+            "key_id": key_id,
             "client_secret": payment.client_secret if payment else "",
-            "mode": "sandbox" if (payment and payment.provider == "sandbox") else "live",
+            "mode": mode,
             "status": payment.status if payment else "created",
         },
     }
@@ -776,11 +868,22 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
         if not created:
             return {"status": "duplicate_ignored"}
 
-        provider_ref = payload.get("provider_ref") or payload.get("payment_id") or ""
+        provider_ref = payload.get("provider_ref") or payload.get("order_id") or payload.get("payment_id") or ""
+        gateway_payment_id = payload.get("gateway_payment_id") or payload.get("payment_id") or ""
         order_number = payload.get("order_number") or ""
         payment = None
         if provider_ref:
             payment = Payment.objects.select_related("order").filter(provider=provider, provider_ref=provider_ref).first()
+        if not payment and gateway_payment_id:
+            payment = Payment.objects.select_related("order").filter(provider=provider, gateway_payment_id=gateway_payment_id).first()
+        if not payment and payload.get("refund_id"):
+            ref_match = (
+                Refund.objects.select_related("payment", "payment__order")
+                .filter(provider_ref=payload["refund_id"], payment__provider=provider)
+                .first()
+            )
+            if ref_match:
+                payment = ref_match.payment
         if not payment and order_number:
             order = Order.objects.filter(number=order_number).first()
             if order:
@@ -798,23 +901,80 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
 
         order = Order.objects.select_for_update().get(pk=payment.order_id)
 
-        if event_type in ("payment.captured", "payment_intent.succeeded", "captured"):
+        if event_type in ("payment.captured", "payment_intent.succeeded", "order.paid", "captured"):
+            # Cross-check captured amount/currency when provided by the gateway webhook
+            wh_amount = payload.get("amount_minor")
+            wh_currency = (payload.get("currency") or "").strip().upper()
+            if wh_amount is not None and int(wh_amount) != order.total_minor:
+                log_audit_event(
+                    actor_type="system",
+                    action="webhook_amount_mismatch",
+                    entity="payment_events",
+                    entity_id=event.id,
+                    after={
+                        "order_number": order.number,
+                        "expected_minor": order.total_minor,
+                        "received_minor": int(wh_amount),
+                    },
+                )
+                return {"status": "amount_mismatch_logged", "order_number": order.number}
+            if wh_currency and wh_currency != order.currency.upper():
+                log_audit_event(
+                    actor_type="system",
+                    action="webhook_currency_mismatch",
+                    entity="payment_events",
+                    entity_id=event.id,
+                    after={
+                        "order_number": order.number,
+                        "expected_currency": order.currency.upper(),
+                        "received_currency": wh_currency,
+                    },
+                )
+                return {"status": "currency_mismatch_logged", "order_number": order.number}
+
+            if gateway_payment_id and not payment.gateway_payment_id:
+                payment.gateway_payment_id = gateway_payment_id
             if payment.status == "captured":
+                if gateway_payment_id:
+                    payment.save(update_fields=["gateway_payment_id", "updated_at"])
                 return {"status": "already_captured"}
             payment.status = "captured"
             payment.captured_at = now
             payment.method = payload.get("method", payment.method)
-            payment.save(update_fields=["status", "captured_at", "method", "updated_at"])
+            payment.save(update_fields=["status", "captured_at", "method", "gateway_payment_id", "updated_at"])
 
             prev_status = order.status
+            late_capture_oos = False
             if not order.stock_committed:
                 items = [(oi.variant, oi.quantity) for oi in order.items.select_related("variant", "variant__product")]
                 if order.stock_released:
-                    # Re-reserve if somehow released before late capture
-                    reserve_stock_for_items(items, order.id)
-                    order.stock_released = False
-                commit_reserved_stock_to_sale(items, order.id)
-                order.stock_committed = True
+                    try:
+                        # Re-reserve if somehow released before late capture
+                        reserve_stock_for_items(items, order.id)
+                        order.stock_released = False
+                    except PRDAPIException:
+                        late_capture_oos = True
+                        log_audit_event(
+                            actor_type="system",
+                            action="webhook_late_capture_oos",
+                            entity="orders",
+                            entity_id=order.id,
+                            after={"order_number": order.number, "provider_ref": payment.provider_ref},
+                        )
+                        import os
+                        dispatch_email_notification(
+                            "admin_alert",
+                            os.getenv("ADMIN_ALERT_EMAIL", "").strip() or "operations@example.com",
+                            {
+                                "alert_type": f"Late Payment Capture OOS ({order.number})",
+                                "detail": f"Order {order.number} captured after reservation expired and stock is insufficient. Manual refund or restock required.",
+                            },
+                            ref_type="order",
+                            ref_id=order.id,
+                        )
+                if not late_capture_oos:
+                    commit_reserved_stock_to_sale(items, order.id)
+                    order.stock_committed = True
 
             order.status = "paid"
             order.save(update_fields=["status", "stock_committed", "stock_released", "updated_at"])
@@ -865,9 +1025,11 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
             return {"status": "captured", "order_number": order.number}
 
         elif event_type in ("payment.failed", "payment_intent.payment_failed", "failed"):
+            if gateway_payment_id and not payment.gateway_payment_id:
+                payment.gateway_payment_id = gateway_payment_id
             payment.status = "failed"
-            payment.failure_code = payload.get("failure_code", "card_declined")
-            payment.save(update_fields=["status", "failure_code", "updated_at"])
+            payment.failure_code = (payload.get("failure_code") or "card_declined")[:40]
+            payment.save(update_fields=["status", "failure_code", "gateway_payment_id", "updated_at"])
             prev_status = order.status
             if prev_status == "pending_payment":
                 order.status = "payment_failed"
@@ -891,6 +1053,30 @@ def process_payment_webhook(provider: str, event_id: str, event_type: str, paylo
                     ref_id=order.id,
                 )
             return {"status": "failed", "order_number": order.number}
+
+        elif event_type == "refund.processed":
+            refund_ref = payload.get("refund_id") or ""
+            if refund_ref:
+                Refund.objects.filter(payment=payment, provider_ref=refund_ref).exclude(status="completed").update(
+                    status="completed",
+                    updated_at=now,
+                )
+            return {"status": "refund_processed", "order_number": order.number}
+
+        elif event_type == "refund.failed":
+            refund_ref = payload.get("refund_id") or ""
+            if refund_ref:
+                Refund.objects.filter(payment=payment, provider_ref=refund_ref).exclude(status="completed").update(
+                    status="failed",
+                    updated_at=now,
+                )
+                log_audit_event(
+                    actor_type="system",
+                    action="webhook_refund_failed",
+                    entity="refunds",
+                    after={"order_number": order.number, "refund_ref": refund_ref},
+                )
+            return {"status": "refund_failed", "order_number": order.number}
 
         return {"status": "ignored"}
 
@@ -1160,7 +1346,8 @@ def execute_refund(
                 details={"refundable_balance_minor": refundable},
             )
         adapter = get_payment_provider()
-        res = adapter.create_refund(locked_payment.provider_ref, amount_minor, locked_payment.currency, reason)
+        refund_target = locked_payment.gateway_payment_id or locked_payment.provider_ref
+        res = adapter.create_refund(refund_target, amount_minor, locked_payment.currency, reason)
 
         refund = Refund.objects.create(
             payment=locked_payment,

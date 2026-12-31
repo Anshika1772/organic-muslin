@@ -252,6 +252,7 @@ class Payment(UUIDTimeStampedModel):
     order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="payments")
     provider = models.CharField(max_length=30)
     provider_ref = models.CharField(max_length=80)
+    gateway_payment_id = models.CharField(max_length=80, blank=True, default="", db_index=True)
     method = models.CharField(max_length=30, blank=True, default="card")
     amount_minor = models.IntegerField()
     currency = models.CharField(max_length=3)

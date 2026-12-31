@@ -10,15 +10,60 @@ interface FaqItem {
   body: { category?: string; answer?: string };
 }
 
+const FALLBACK_FAQS: FaqItem[] = [
+  {
+    id: "fb-cert",
+    title: "Do you display GOTS certification on every product?",
+    body: {
+      category: "Certifications",
+      answer: "No. Mridu Sut enforces an automated Claim Gate: certification records appear on a product page only when verified and unexpired in our database.",
+    },
+  },
+  {
+    id: "fb-payment",
+    title: "Are my card details stored on your servers?",
+    body: {
+      category: "Payments",
+      answer: "Never. All payments are processed through hosted/tokenised payment gateways. Raw card details are never collected or stored on Mridu Sut servers.",
+    },
+  },
+  {
+    id: "fb-gift",
+    title: "Are prices hidden on gift orders?",
+    body: {
+      category: "Gifting",
+      answer: "Yes. Marking an order as a gift lets you add a plain-text note (up to 250 characters), optional gift wrapping, and automatically hides all prices on the packing slip.",
+    },
+  },
+  {
+    id: "fb-track",
+    title: "How can I track my order?",
+    body: {
+      category: "Orders & Shipping",
+      answer: "Use the Track Order page in the footer with your order number and email address, or sign in to your Account Dashboard to view full order details.",
+    },
+  },
+  {
+    id: "fb-returns",
+    title: "How do cancellations, returns, and refunds work?",
+    body: {
+      category: "Returns",
+      answer: "Visit our Cancellation & Refund Policy or submit a request directly from your Account Dashboard for eligible orders. Defect claims support uploading 1–3 photos.",
+    },
+  },
+];
+
 export default function FaqPage() {
-  const [faqs, setFaqs] = useState<FaqItem[]>([]);
-  const [openId, setOpenId] = useState<string>("");
+  const [faqs, setFaqs] = useState<FaqItem[]>(FALLBACK_FAQS);
+  const [openId, setOpenId] = useState<string>(FALLBACK_FAQS[0].id);
 
   useEffect(() => {
     apiFetch<{ items: FaqItem[] }>("/content/faq/")
       .then((res) => {
-        setFaqs(res.items || []);
-        if (res.items?.[0]) setOpenId(res.items[0].id);
+        if (res.items && res.items.length > 0) {
+          setFaqs(res.items);
+          setOpenId(res.items[0].id);
+        }
       })
       .catch(() => null);
   }, []);

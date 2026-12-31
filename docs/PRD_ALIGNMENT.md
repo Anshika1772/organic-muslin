@@ -11,7 +11,7 @@ Mapped to `PRD_Organic_Muslin_D2C_Full.pdf` (v1.0 Draft, 83 pages).
 ## Pending Business / Provider Decisions (TBD — NOT Treated as Facts)
 | # | Item | Current Implementation | Owner Action Needed |
 |---|---|---|---|
-| 1 | Brand Name | Configurable `BRAND_NAME` (`Organic Muslin`) | Confirm final brand name |
+| 1 | Brand Name | `BRAND_NAME` (`Mridu Sut` — *Little Moments, Wrapped in Love.*) | Confirm legal entity & trademark |
 | 2 | Payment Gateway | `SandboxPaymentAdapter` (interface ready) | Select Razorpay / Stripe / PayPal / Adyen |
 | 3 | Shipping Carrier | `SandboxShippingAdapter` (interface ready) | Select Shiprocket / Delhivery / DHL / FedEx |
 | 4 | Email & WhatsApp | `console` email + `sandbox` WhatsApp (opt-in gated) | Select SES/SendGrid/Postmark + WhatsApp BSP |

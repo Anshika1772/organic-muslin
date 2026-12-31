@@ -91,12 +91,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     <div className="flex h-full flex-col bg-sidebar text-white">
       <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
         <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-xs font-bold">
-            OM
+          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-accent font-serif text-xs font-semibold italic text-white">
+            MS
           </span>
           <div>
-            <p className="text-sm font-semibold tracking-tight">OMD Admin</p>
-            <p className="text-[10px] uppercase tracking-wider text-white/60">Control Console</p>
+            <p className="font-serif text-sm font-medium tracking-tight">Mridu Sut</p>
+            <p className="text-[10px] uppercase tracking-wider text-clay">Admin Console</p>
           </div>
         </Link>
         <button className="lg:hidden" onClick={() => setSidebarOpen(false)}>

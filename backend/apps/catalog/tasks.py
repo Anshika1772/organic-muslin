@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from celery import shared_task
 from django.conf import settings
@@ -10,6 +11,7 @@ from apps.cms.services import dispatch_email_notification
 def check_expiring_certifications():
     """PRD FR-ADM-06 / 34.6: Alert Owner & Operations 30 days before expiry."""
     alert_days = getattr(settings, "DEFAULT_CERT_EXPIRY_ALERT_DAYS", 30)
+    alert_recipient = os.getenv("ADMIN_ALERT_EMAIL", "").strip() or "operations@example.com"
     cutoff = timezone.now().date() + timedelta(days=alert_days)
     expiring = CertificationRecord.objects.select_related("supplier").filter(
         status="verified",
@@ -21,7 +23,7 @@ def check_expiring_certifications():
     for cert in expiring:
         dispatch_email_notification(
             "admin_alert",
-            "operations@example.com",
+            alert_recipient,
             {
                 "alert_type": f"Certificate Expiring ({cert.number})",
                 "detail": f"Certificate {cert.number} for supplier {cert.supplier.name} expires on {cert.expires_at.isoformat()}.",
