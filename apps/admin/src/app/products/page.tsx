@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   ShieldCheck,
@@ -180,6 +180,7 @@ export default function AdminProductsPage() {
   });
 
   // Edit modal state
+  const editRequestIdRef = useRef(0);
   const [editing, setEditing] = useState<AdminProduct | null>(null);
   const [editLoading, setEditLoading] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
@@ -243,7 +244,14 @@ export default function AdminProductsPage() {
     loadProducts();
   }, [loadProducts]);
 
+  const closeEditModal = () => {
+    editRequestIdRef.current += 1;
+    setEditing(null);
+    setEditLoading(false);
+  };
+
   const openEditModal = async (p: AdminProduct) => {
+    const reqId = ++editRequestIdRef.current;
     setEditing(p);
     setEditForm({ ...p, certification_id: "" });
     setVariantDrafts((p.variants || []).map(toVariantDraft));
@@ -254,14 +262,16 @@ export default function AdminProductsPage() {
     setEditLoading(true);
     try {
       const full = await adminFetch<AdminProduct>(`/products/${p.id}/`);
+      if (editRequestIdRef.current !== reqId) return;
       setEditing(full);
       setEditForm({ ...full, certification_id: "" });
       setVariantDrafts((full.variants || []).map(toVariantDraft));
       setPriceHistory(full.price_history || []);
     } catch (err) {
+      if (editRequestIdRef.current !== reqId) return;
       setEditError(err instanceof AdminApiError ? err.message : "Could not load full product details.");
     } finally {
-      setEditLoading(false);
+      if (editRequestIdRef.current === reqId) setEditLoading(false);
     }
   };
 
@@ -434,7 +444,7 @@ export default function AdminProductsPage() {
         }),
       });
       toast("Product updated");
-      setEditing(null);
+      closeEditModal();
       setEditForm({ ...updated });
       loadProducts();
     } catch (err) {
@@ -731,7 +741,7 @@ export default function AdminProductsPage() {
                 <h2 className="text-base font-semibold">{editing.name}</h2>
                 <p className="text-xs text-muted">Status: {fmtStatus(editing.status)} · SKU count: {variantDrafts.length}</p>
               </div>
-              <button onClick={() => setEditing(null)} aria-label="Close modal"><X className="h-4 w-4" /></button>
+              <button onClick={closeEditModal} aria-label="Close modal"><X className="h-4 w-4" /></button>
             </div>
 
             <div className="flex gap-1 overflow-x-auto border-b border-borderLight bg-canvas px-4 py-2 text-xs">
@@ -1086,7 +1096,7 @@ export default function AdminProductsPage() {
             </div>
 
             <div className="flex justify-end gap-2 border-t border-borderLight px-6 py-4">
-              <button onClick={() => setEditing(null)} className="adm-btn-secondary">Close</button>
+              <button onClick={closeEditModal} className="adm-btn-secondary">Close</button>
               <button onClick={handleSaveEdit} disabled={saveBusy} className="adm-btn-primary">
                 {saveBusy ? "Saving..." : "Save Changes"}
               </button>
